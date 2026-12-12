@@ -2386,6 +2386,16 @@
       "profiles": []
     },
     {
+      "id": "klakk",
+      "name": "Klakk",
+      "desc": "Yazarken mekanik klavye sesleri çalar. 14 ses paketi ve ses düzeyi ayarı sunar. İlk açılıştan itibaren 3 gün ücretsiz, sonrasında ücretli.",
+      "category": "media",
+      "winget_id": "Klakk.Klakk",
+      "weight": 2,
+      "size_mb": 117,
+      "profiles": []
+    },
+    {
       "id": "lossless_cut",
       "name": "LosslessCut Medya Kırpıcı",
       "desc": "Video ve ses dosyalarını yeniden kodlamadan anında ve kayıpsız kesip birleştirme aracı.",
