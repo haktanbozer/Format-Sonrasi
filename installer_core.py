@@ -297,7 +297,7 @@ class InstallationWorker(threading.Thread):
             if failed == 0:
                 SessionManager.finish_session()
             else:
-                self.on_log(f"\n[BİLGİ] {failed} uygulama tamamlanamadı. Oturum açık tutuldu; 'Başarısızları Seç' butonu ile tekrar deneyebilirsiniz.")
+                self.on_log(f"\n[BİLGİ] {failed} uygulama tamamlanamadı. Oturum açık tutuldu; 'Seçim' menüsünden başarısız olanları seçip tekrar deneyebilirsiniz.")
 
         summary = {
             "total": total,

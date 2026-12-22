@@ -10,6 +10,7 @@ import json
 import time
 import threading
 import queue
+import tkinter as tk
 import webbrowser
 from tkinter import messagebox, filedialog
 import customtkinter as ctk
@@ -23,20 +24,44 @@ from verifier import verify_application_installed, get_all_installed_display_nam
 from hardware_info import get_system_hardware_info
 from manufacturer_support import resolve_support_info
 from version import VERSION_DISPLAY
-from ui.app_row import AppItemRow
+from ui import theme
+from ui.app_row import AppItemRow, format_size
+from ui.nav_item import NavItem
 from app_logger import get_logger
 
 logger = get_logger('gui')
 
-ctk.set_appearance_mode("Dark")
-ctk.set_default_color_theme("blue")
+ctk.set_appearance_mode("System")
+
+# Listenin başında gösterilecek yaygın programlar
+FEATURED_APPS = ("chrome", "7zip", "vlc", "everything", "pdf24", "crystaldiskinfo")
+
+TWEAK_GROUPS = (
+    ("Görünüm", ("classic_context_menu", "show_file_extensions", "show_hidden_files", "show_this_pc_desktop",
+                 "show_seconds_taskbar", "disable_widgets")),
+    ("Gizlilik", ("disable_telemetry", "disable_bing_search")),
+    ("Güç ve performans", ("disable_fast_startup", "unlock_cpu_boost", "ultimate_performance")),
+    ("Geliştirme", ("enable_long_paths", "virtual_machine_platform", "install_wsl2")),
+)
+
+
+def _display_order(apps):
+    """Önce yaygın programlar, sonra temel paket, en sonda Visual Studio sürümleri."""
+    def key(app):
+        if app["id"] in FEATURED_APPS:
+            return 0, FEATURED_APPS.index(app["id"])
+        if "basic" in app.get("profiles", []):
+            return 1, 0
+        return (3 if app["category"] == "vs_family" else 2), 0
+    return sorted(apps, key=key)
 
 
 class MainWindow(ctk.CTk):
     def __init__(self):
         super().__init__()
 
-        self.title("Windows Kurulum ve Yapılandırma Yöneticisi")
+        self.title("Format Sonrası Kurulum Sihirbazı")
+        self.configure(fg_color=theme.BG)
         self.geometry("1160x780")
         self.minsize(980, 640)
         self._deactivate_windows_window_header_manipulation = True
@@ -60,10 +85,10 @@ class MainWindow(ctk.CTk):
         self._ui_q = queue.SimpleQueue()
         self._all_installed_found = set()
 
-        # Paylaşımlı font havuzu (500+ CTkFont yerine 4 adet ortak nesne)
         self.fonts = {
             "title": ctk.CTkFont(size=12, weight="bold"),
-            "tag": ctk.CTkFont(size=10, weight="bold"),
+            "badge": ctk.CTkFont(size=12, weight="bold"),
+            "nav": ctk.CTkFont(size=12),
             "desc": ctk.CTkFont(size=11),
             "status": ctk.CTkFont(size=11),
         }
@@ -96,17 +121,17 @@ class MainWindow(ctk.CTk):
             logger.debug(f"_poll_ui_queue sonlandırıldı: {e}")
 
     def _build_top_bar(self):
-        top = ctk.CTkFrame(self, height=60, corner_radius=0, fg_color=("gray88", "#16191d"))
+        top = ctk.CTkFrame(self, height=52, corner_radius=0, fg_color=theme.SIDEBAR)
         top.pack(fill="x", padx=0, pady=0)
         top.pack_propagate(False)
 
         title_frame = ctk.CTkFrame(top, fg_color="transparent")
-        title_frame.pack(side="left", padx=20, pady=12)
+        title_frame.pack(side="left", padx=16, pady=10)
 
         title = ctk.CTkLabel(
             title_frame,
-            text="Kurulum Yöneticisi",
-            font=ctk.CTkFont(size=18, weight="bold"),
+            text="Format Sonrası",
+            font=ctk.CTkFont(size=16, weight="bold"),
         )
         title.pack(side="left")
 
@@ -114,12 +139,12 @@ class MainWindow(ctk.CTk):
             title_frame,
             text=VERSION_DISPLAY,
             font=ctk.CTkFont(size=11),
-            text_color=("gray45", "gray60"),
+            text_color=theme.MUTED,
         )
         version_badge.pack(side="left", padx=(8, 0), pady=(3, 0))
 
         right_actions = ctk.CTkFrame(top, fg_color="transparent")
-        right_actions.pack(side="right", padx=16, pady=12)
+        right_actions.pack(side="right", padx=16, pady=10)
 
         self.is_admin_user = is_admin()
         self.elevation_mismatch = detect_elevation_user_mismatch()
@@ -129,40 +154,37 @@ class MainWindow(ctk.CTk):
                 right_actions,
                 text=f"Oturum: {p_user} ({c_user})",
                 font=ctk.CTkFont(size=10, weight="bold"),
-                text_color="#f59e0b",
+                text_color=theme.WARNING,
             )
             mismatch_lbl.pack(side="left", padx=4)
 
         if self.is_admin_user:
             admin_lbl = ctk.CTkLabel(
                 right_actions,
-                text="Yönetici Yetkisi",
-                font=ctk.CTkFont(size=11, weight="bold"),
-                text_color="#10b981",
+                text="Yönetici",
+                font=ctk.CTkFont(size=11),
+                text_color=theme.MUTED,
             )
             admin_lbl.pack(side="left", padx=8)
         else:
             admin_btn = ctk.CTkButton(
                 right_actions,
-                text="Yönetici Olarak Başlat",
-                width=140,
+                text="Yönetici olarak yeniden aç",
+                width=170,
                 height=28,
-                fg_color="#f59e0b",
-                hover_color="#d97706",
-                text_color="black",
-                font=ctk.CTkFont(size=11, weight="bold"),
+                font=ctk.CTkFont(size=11),
+                **theme.PRIMARY_STYLE,
                 command=self._elevate_admin,
             )
             admin_btn.pack(side="left", padx=8)
 
         self.theme_btn = ctk.CTkButton(
             right_actions,
-            text="Tema Değiştir",
+            text=self._theme_button_text(),
             width=90,
             height=28,
             font=ctk.CTkFont(size=11),
-            fg_color=("gray75", "#2a3038"),
-            hover_color=("gray65", "#373e48"),
+            **theme.BUTTON_STYLE,
             command=self._toggle_theme,
         )
         self.theme_btn.pack(side="left", padx=(4, 0))
@@ -172,84 +194,41 @@ class MainWindow(ctk.CTk):
         body.pack(fill="both", expand=True, padx=0, pady=0)
 
         # ------------------ SOL KENAR ÇUBUĞU (KATEGORİLER) ------------------
-        self.sidebar = ctk.CTkFrame(body, width=240, corner_radius=0, fg_color=("gray92", "#1a1d22"))
+        self.sidebar = ctk.CTkFrame(body, width=240, corner_radius=0, fg_color=theme.SIDEBAR)
         self.sidebar.pack(side="left", fill="y", padx=0, pady=0)
         self.sidebar.pack_propagate(False)
 
-        side_title = ctk.CTkLabel(
+        # Alttaki iki sayfa önce yerleşir ki pencere kısaldığında hep görünür kalsın
+        pages = ctk.CTkFrame(self.sidebar, corner_radius=0, fg_color="transparent")
+        pages.pack(side="bottom", fill="x", pady=(0, 10))
+        ctk.CTkFrame(pages, height=2, corner_radius=0, fg_color=theme.LINE).pack(fill="x", padx=14, pady=(4, 8))
+        self.tweak_nav_btn = NavItem(pages, "Windows ince ayarları", self._show_tweaks_view, self.fonts)
+        self.tweak_nav_btn.pack(fill="x")
+        self.hw_nav_btn = NavItem(pages, "Sistem ve donanım", self._show_hardware_view, self.fonts)
+        self.hw_nav_btn.pack(fill="x")
+
+        self.cat_buttons_frame = ctk.CTkScrollableFrame(
             self.sidebar,
-            text="KATEGORİLER",
-            font=ctk.CTkFont(size=11, weight="bold"),
-            text_color=("gray50", "gray55"),
-            anchor="w",
+            corner_radius=0,
+            fg_color="transparent",
+            scrollbar_button_color=theme.SIDEBAR,
+            scrollbar_button_hover_color=theme.BUTTON_HOVER,
         )
-        side_title.pack(fill="x", padx=18, pady=(16, 8))
+        self.cat_buttons_frame.pack(fill="both", expand=True, padx=0, pady=(8, 0))
 
-        self.cat_buttons_frame = ctk.CTkScrollableFrame(self.sidebar, corner_radius=0, fg_color="transparent")
-        self.cat_buttons_frame.pack(fill="both", expand=True, padx=4, pady=0)
-
-        # Tüm Programlar butonu
         self.cat_btns = {}
-        all_btn = ctk.CTkButton(
-            self.cat_buttons_frame,
-            text="Tüm Programlar",
-            anchor="w",
-            height=34,
-            corner_radius=4,
-            font=ctk.CTkFont(size=12, weight="bold"),
-            fg_color="#2563eb",
-            command=lambda: self._select_category_view("all"),
-        )
-        all_btn.pack(fill="x", padx=6, pady=2)
-        self.cat_btns["all"] = all_btn
-
-        for cat in CATEGORIES:
-            cid = cat["id"]
-            count = len([a for a in APPLICATIONS if a["category"] == cid])
-            btn = ctk.CTkButton(
+        for cid, name in [("all", "Tüm programlar")] + [(c["id"], c["name"]) for c in CATEGORIES]:
+            item = NavItem(
                 self.cat_buttons_frame,
-                text=f"{cat['name']} ({count})",
-                anchor="w",
-                height=32,
-                corner_radius=4,
-                font=ctk.CTkFont(size=12),
-                fg_color="transparent",
-                text_color=("gray20", "gray85"),
-                hover_color=("gray85", "#242930"),
-                command=lambda c=cid: self._select_category_view(c),
+                name,
+                lambda c=cid: self._select_category_view(c),
+                self.fonts,
+                count=sum(1 for a in APPLICATIONS if cid in ("all", a["category"])),
+                color=theme.CATEGORY_COLORS.get(cid),
             )
-            btn.pack(fill="x", padx=6, pady=1)
-            self.cat_btns[cid] = btn
-
-        # Alt kısım: İnce Ayarlar Menü Butonu
-        tweak_btn = ctk.CTkButton(
-            self.sidebar,
-            text="Windows İnce Ayarları",
-            anchor="w",
-            height=36,
-            corner_radius=4,
-            font=ctk.CTkFont(size=12, weight="bold"),
-            fg_color=("gray80", "#272c34"),
-            hover_color=("gray70", "#323842"),
-            command=self._show_tweaks_view,
-        )
-        tweak_btn.pack(fill="x", padx=10, pady=(12, 4))
-        self.tweak_nav_btn = tweak_btn
-
-        # Alt kısım: Sistem Bilgisi Menü Butonu
-        hw_btn = ctk.CTkButton(
-            self.sidebar,
-            text="Sistem ve Donanım",
-            anchor="w",
-            height=36,
-            corner_radius=4,
-            font=ctk.CTkFont(size=12, weight="bold"),
-            fg_color=("gray80", "#272c34"),
-            hover_color=("gray70", "#323842"),
-            command=self._show_hardware_view,
-        )
-        hw_btn.pack(fill="x", padx=10, pady=(0, 10))
-        self.hw_nav_btn = hw_btn
+            item.pack(fill="x")
+            self.cat_btns[cid] = item
+        self._set_active_nav(self.cat_btns["all"])
 
         # ------------------ SAĞ İÇERİK ALANI ------------------
         self.content_container = ctk.CTkFrame(body, fg_color="transparent")
@@ -269,26 +248,58 @@ class MainWindow(ctk.CTk):
 
     def _build_apps_view_content(self):
         # Üst Araç Çubuğu: Arama, Hazır Profil, Toplu Aksiyonlar
-        toolbar = ctk.CTkFrame(self.apps_view, height=48, corner_radius=0, fg_color=("gray90", "#181b20"))
+        toolbar = ctk.CTkFrame(self.apps_view, height=48, corner_radius=0, fg_color=theme.BG)
         toolbar.pack(fill="x", padx=0, pady=0)
         toolbar.pack_propagate(False)
 
-        # Arama kutusu
-        self.search_var = ctk.StringVar()
-        self.search_var.trace_add("write", lambda *args: self._on_search_debounced())
         self.search_entry = ctk.CTkEntry(
             toolbar,
-            placeholder_text="Program ara...",
-            width=200,
+            placeholder_text="Program ara",
+            width=230,
+            height=30,
+            corner_radius=4,
+            border_width=1,
+            border_color=theme.LINE,
+            fg_color=theme.SURFACE,
+            text_color=theme.TEXT,
+            placeholder_text_color=theme.MUTED,
+            font=ctk.CTkFont(size=12),
+        )
+        self.search_entry.pack(side="left", padx=(16, 8), pady=9)
+        for event in ("<KeyRelease>", "<<Paste>>", "<<Cut>>"):
+            self.search_entry.bind(event, lambda e: self._on_search_debounced())
+        self.search_entry.bind("<Escape>", lambda e: self.search_entry.delete(0, "end"))
+
+        self.view_filter = ctk.CTkSegmentedButton(
+            toolbar,
+            values=["Tümü", "Seçili", "Kurulu"],
+            width=186,
+            dynamic_resizing=False,
+            height=30,
+            corner_radius=4,
+            font=ctk.CTkFont(size=12),
+            fg_color=theme.BUTTON,
+            unselected_color=theme.BUTTON,
+            unselected_hover_color=theme.BUTTON_HOVER,
+            selected_color=theme.ACCENT,
+            selected_hover_color=theme.ACCENT_HOVER,
+            text_color=theme.TEXT,
+            command=self._on_view_filter,
+        )
+        self.view_filter.set("Tümü")
+        self._sync_filter_text()
+        self.view_filter.pack(side="left", padx=4)
+
+        self.selection_btn = ctk.CTkButton(
+            toolbar,
+            text="Seçim  ▾",
+            width=80,
             height=30,
             font=ctk.CTkFont(size=12),
-            textvariable=self.search_var,
+            command=self._show_selection_menu,
+            **theme.BUTTON_STYLE,
         )
-        self.search_entry.pack(side="left", padx=14, pady=9)
-
-        # Hazır Paket Açılır Kutusu
-        p_label = ctk.CTkLabel(toolbar, text="Hazır Paket:", font=ctk.CTkFont(size=12))
-        p_label.pack(side="left", padx=(6, 4))
+        self.selection_btn.pack(side="right", padx=(4, 16))
 
         self.profile_names = [p["name"] for p in PROFILES]
         self.profile_var = ctk.StringVar(value=self.profile_names[0])
@@ -296,92 +307,22 @@ class MainWindow(ctk.CTk):
             toolbar,
             values=self.profile_names,
             variable=self.profile_var,
-            width=200,
+            width=190,
             height=30,
             font=ctk.CTkFont(size=12),
             command=self._on_profile_selected,
-            fg_color="#2563eb",
-            button_color="#1d4ed8",
+            **theme.MENU_STYLE,
         )
-        self.profile_dropdown.pack(side="left", padx=4)
-
-        # Sağ Taraftaki Yardımcı Butonlar
-        btn_clear = ctk.CTkButton(
-            toolbar,
-            text="Seçimi Temizle",
-            width=95,
-            height=28,
-            font=ctk.CTkFont(size=11),
-            fg_color=("gray75", "#2e343d"),
-            hover_color=("gray65", "#39404b"),
-            command=self.clear_selection,
-        )
-        btn_clear.pack(side="right", padx=(4, 14))
-
-        btn_failed = ctk.CTkButton(
-            toolbar,
-            text="Başarısızları Seç",
-            width=115,
-            height=28,
-            font=ctk.CTkFont(size=11),
-            fg_color=("gray75", "#2e343d"),
-            hover_color=("gray65", "#39404b"),
-            command=self.load_failed_apps,
-        )
-        btn_failed.pack(side="right", padx=4)
-
-        btn_select_all = ctk.CTkButton(
-            toolbar,
-            text="Görünenleri Seç",
-            width=100,
-            height=28,
-            font=ctk.CTkFont(size=11),
-            fg_color=("gray75", "#2e343d"),
-            hover_color=("gray65", "#39404b"),
-            command=self.select_visible,
-        )
-        btn_select_all.pack(side="right", padx=4)
-
-        btn_uncheck_inst = ctk.CTkButton(
-            toolbar,
-            text="Kurulu Olanları Ayıkla",
-            width=135,
-            height=28,
-            font=ctk.CTkFont(size=11),
-            fg_color=("gray75", "#2e343d"),
-            hover_color=("gray65", "#39404b"),
-            command=self.uncheck_installed,
-        )
-        btn_uncheck_inst.pack(side="right", padx=4)
-
-        btn_save_prof = ctk.CTkButton(
-            toolbar,
-            text="Dışa Aktar",
-            width=80,
-            height=28,
-            font=ctk.CTkFont(size=11),
-            fg_color=("gray75", "#2e343d"),
-            hover_color=("gray65", "#39404b"),
-            command=self.export_profile_json,
-        )
-        btn_save_prof.pack(side="right", padx=4)
-
-        btn_load_prof = ctk.CTkButton(
-            toolbar,
-            text="İçe Aktar",
-            width=75,
-            height=28,
-            font=ctk.CTkFont(size=11),
-            fg_color=("gray75", "#2e343d"),
-            hover_color=("gray65", "#39404b"),
-            command=self.import_profile_json,
-        )
-        btn_load_prof.pack(side="right", padx=4)
+        self.profile_dropdown.pack(side="right", padx=4)
+        ctk.CTkLabel(toolbar, text="Hazır paket", font=ctk.CTkFont(size=12), text_color=theme.MUTED).pack(side="right", padx=4)
 
         # Kaydırılabilir Liste
         self.apps_scroll = ctk.CTkScrollableFrame(self.apps_view, corner_radius=0, fg_color="transparent")
-        self.apps_scroll.pack(fill="both", expand=True, padx=12, pady=10)
+        self.apps_scroll.pack(fill="both", expand=True, padx=(12, 4), pady=(0, 8))
         self.apps_scroll.grid_columnconfigure(0, weight=1)
+        self.empty_label = ctk.CTkLabel(
+            self.apps_scroll, text="", font=ctk.CTkFont(size=12), text_color=theme.MUTED
+        )
 
         # Tam ekran yaparken 129 satırın ara çözünürlüklerde tekrar tekrar
         # hesaplanarak donma (yükleme gecikmesi) yapmasını önleyen debounced boyutlandırıcı
@@ -408,8 +349,27 @@ class MainWindow(ctk.CTk):
         self.apps_scroll._parent_canvas.bind("<Configure>", _debounced_fit_scroll)
 
         # Satırları gruplar halinde oluştur (pencere anında açılır, donma yaşanmaz)
-        self._pending_apps_queue = list(enumerate(APPLICATIONS))
+        self._pending_apps_queue = list(enumerate(_display_order(APPLICATIONS)))
         self._batch_create_rows(batch_size=20)
+
+    def _show_selection_menu(self):
+        pick = theme.pick
+        menu = tk.Menu(
+            self, tearoff=0, bg=pick(theme.SURFACE), fg=pick(theme.TEXT),
+            activebackground=pick(theme.ACCENT), activeforeground="#ffffff", bd=1, relief="flat",
+        )
+        menu.add_command(label="Listelenenleri seç", command=self.select_visible)
+        menu.add_command(label="Kurulu olanları çıkar", command=self.uncheck_installed)
+        menu.add_command(label="Son kurulumda başarısız olanları seç", command=self.load_failed_apps)
+        menu.add_command(label="Seçimi temizle", command=self.clear_selection)
+        menu.add_separator()
+        menu.add_command(label="Listeyi dosyadan aç...", command=self.import_profile_json)
+        menu.add_command(label="Listeyi dosyaya kaydet...", command=self.export_profile_json)
+        btn = self.selection_btn
+        try:
+            menu.tk_popup(btn.winfo_rootx(), btn.winfo_rooty() + btn.winfo_height() + 2)
+        finally:
+            menu.grab_release()
 
     def _batch_create_rows(self, batch_size: int = 20):
         """Uygulama satırlarını 20'şerli gruplarla oluşturarak UI döngüsünü serbest bırakır."""
@@ -427,7 +387,7 @@ class MainWindow(ctk.CTk):
                 on_toggle_callback=self._on_app_toggled,
                 fonts=self.fonts,
             )
-            row.grid(row=idx, column=0, sticky="ew", padx=4, pady=2)
+            row.grid(row=idx, column=0, sticky="ew", padx=(4, 6), pady=0)
             row.visible = True
             self.app_rows[app["id"]] = row
 
@@ -449,13 +409,13 @@ class MainWindow(ctk.CTk):
         self.after(100, self._check_resume_session)
 
     def _build_tweaks_view_content(self):
-        head = ctk.CTkFrame(self.tweaks_view, height=48, corner_radius=0, fg_color=("gray90", "#181b20"))
+        head = ctk.CTkFrame(self.tweaks_view, height=48, corner_radius=0, fg_color=theme.BG)
         head.pack(fill="x", padx=0, pady=0)
         head.pack_propagate(False)
 
         title = ctk.CTkLabel(
             head,
-            text="Windows İnce Ayarları ve Sistem Optimizasyonu",
+            text="Windows ince ayarları",
             font=ctk.CTkFont(size=14, weight="bold"),
         )
         title.pack(side="left", padx=16, pady=12)
@@ -464,131 +424,139 @@ class MainWindow(ctk.CTk):
         scope_frame = ctk.CTkFrame(head, fg_color="transparent")
         scope_frame.pack(side="left", padx=20)
 
-        scope_lbl = ctk.CTkLabel(scope_frame, text="Kapsam:", font=ctk.CTkFont(size=11, weight="bold"), text_color=("gray30", "gray70"))
+        scope_lbl = ctk.CTkLabel(scope_frame, text="Kapsam:", font=ctk.CTkFont(size=12), text_color=theme.MUTED)
         scope_lbl.pack(side="left", padx=(0, 6))
 
         self.tweak_scope_var = ctk.StringVar(value="all")
         self.scope_menu = ctk.CTkOptionMenu(
             scope_frame,
-            values=["Tüm Bilgisayar (Sistem Geneli)", "Sadece Mevcut Kullanıcı"],
+            values=["Tüm bilgisayar", "Sadece mevcut kullanıcı"],
             font=ctk.CTkFont(size=11),
             width=210,
             height=28,
-            fg_color="#1e293b",
-            button_color="#334155",
+            **theme.MENU_STYLE,
             command=self._on_tweak_scope_changed,
         )
         self.scope_menu.pack(side="left")
 
         back_btn = ctk.CTkButton(
             head,
-            text="Program Listesine Dön",
+            text="Programlara dön",
             width=140,
             height=28,
             font=ctk.CTkFont(size=11),
-            fg_color="#2563eb",
+            **theme.BUTTON_STYLE,
             command=self._show_apps_view,
         )
         back_btn.pack(side="right", padx=16, pady=10)
 
+        # Düğmeler liste kaydırılırken de görünür kalır
+        btn_box = ctk.CTkFrame(self.tweaks_view, fg_color="transparent")
+        btn_box.pack(side="bottom", fill="x", padx=16, pady=10)
+
         scroll = ctk.CTkScrollableFrame(self.tweaks_view, corner_radius=0, fg_color="transparent")
-        scroll.pack(fill="both", expand=True, padx=14, pady=10)
+        scroll.pack(fill="both", expand=True, padx=(12, 4), pady=0)
 
         self.tweak_vars = {}
-        for tw in TWEAKS:
-            t_id = tw["id"]
-            var = ctk.BooleanVar(value=tw.get("default", True))
-            self.tweak_vars[t_id] = var
+        desc_labels = []
+        by_id = {tw["id"]: tw for tw in TWEAKS}
+        for group_name, tweak_ids in TWEAK_GROUPS:
+            ctk.CTkLabel(
+                scroll, text=group_name, anchor="w", font=ctk.CTkFont(size=13, weight="bold"), text_color=theme.TEXT
+            ).pack(fill="x", padx=6, pady=(10, 4))
+            panel = ctk.CTkFrame(scroll, corner_radius=4, fg_color=theme.SURFACE)
+            panel.pack(fill="x", padx=4, pady=(0, 6))
+            panel.grid_columnconfigure(0, weight=1)
+            for i, t_id in enumerate(tweak_ids):
+                tw = by_id[t_id]
+                var = ctk.BooleanVar(value=tw.get("default", True))
+                self.tweak_vars[t_id] = var
+                if i:
+                    ctk.CTkFrame(panel, height=2, corner_radius=0, fg_color=theme.LINE).grid(
+                        row=i * 3, column=0, columnspan=2, sticky="ew", padx=14)
+                ctk.CTkLabel(
+                    panel, text=tw["name"], anchor="w", height=20, font=ctk.CTkFont(size=12, weight="bold"),
+                    text_color=theme.TEXT,
+                ).grid(row=i * 3 + 1, column=0, sticky="w", padx=14, pady=(9, 0))
+                desc = ctk.CTkLabel(
+                    panel, text=tw["desc"], anchor="w", justify="left", height=18, font=ctk.CTkFont(size=11),
+                    text_color=theme.MUTED,
+                )
+                desc.grid(row=i * 3 + 2, column=0, sticky="w", padx=14, pady=(0, 9))
+                desc_labels.append(desc)
+                ctk.CTkSwitch(
+                    panel, text="", variable=var, width=40, progress_color=theme.ACCENT, fg_color=theme.BUTTON_HOVER,
+                    button_color=("#ffffff", "#e4e4e4"), button_hover_color="#ffffff",
+                    border_width=0,
+                ).grid(row=i * 3 + 1, column=1, rowspan=2, padx=(8, 12))
 
-            card = ctk.CTkFrame(scroll, corner_radius=6, fg_color=("gray92", "#1f2329"), border_width=1, border_color=("gray80", "#2d333b"))
-            card.pack(fill="x", padx=4, pady=4)
+        def _wrap(event):
+            width = max(240, int(event.width / ctk.ScalingTracker.get_widget_scaling(self)) - 110)
+            for lbl in desc_labels:
+                lbl.configure(wraplength=width)
 
-            cb = ctk.CTkCheckBox(
-                card,
-                text=tw["name"],
-                variable=var,
-                font=ctk.CTkFont(size=13, weight="bold"),
-                checkbox_width=18,
-                checkbox_height=18,
-                corner_radius=3,
-            )
-            cb.pack(anchor="w", padx=14, pady=(10, 2))
-
-            d_lbl = ctk.CTkLabel(
-                card,
-                text=tw["desc"],
-                font=ctk.CTkFont(size=11),
-                text_color=("gray45", "gray65"),
-                anchor="w",
-            )
-            d_lbl.pack(anchor="w", padx=42, pady=(0, 10))
-
-        btn_box = ctk.CTkFrame(scroll, fg_color="transparent")
-        btn_box.pack(fill="x", padx=4, pady=16)
+        scroll._parent_canvas.bind("<Configure>", _wrap, add="+")
 
         self.tweak_apply_btn = apply_btn = ctk.CTkButton(
             btn_box,
-            text="Seçili Ayarları Uygula",
-            font=ctk.CTkFont(size=13, weight="bold"),
-            height=36,
-            fg_color="#10b981",
-            hover_color="#059669",
+            text="Seçili ayarları uygula",
+            font=ctk.CTkFont(size=12, weight="bold"),
+            height=34,
+            **theme.PRIMARY_STYLE,
             command=self._apply_tweaks,
         )
         apply_btn.pack(side="left", padx=(0, 8))
 
         restart_exp_btn = ctk.CTkButton(
             btn_box,
-            text="Windows Gezginini Yeniden Başlat",
+            text="Gezgini yeniden başlat",
             font=ctk.CTkFont(size=12),
-            height=36,
-            fg_color=("gray75", "#2e343d"),
-            hover_color=("gray65", "#39404b"),
+            height=34,
+            **theme.BUTTON_STYLE,
             command=self._restart_explorer_action,
         )
         restart_exp_btn.pack(side="left", padx=8)
 
         self.tweak_revert_btn = revert_btn = ctk.CTkButton(
             btn_box,
-            text="Ayarları Varsayılana Döndür (Geri Al)",
+            text="Değişiklikleri geri al",
             font=ctk.CTkFont(size=12),
-            height=36,
-            fg_color="#dc2626",
-            hover_color="#b91c1c",
+            height=34,
+            **theme.BUTTON_STYLE,
             command=self._revert_tweaks,
         )
         revert_btn.pack(side="left", padx=8)
 
     def _build_hardware_view_content(self):
-        head = ctk.CTkFrame(self.hardware_view, height=48, corner_radius=0, fg_color=("gray90", "#181b20"))
+        head = ctk.CTkFrame(self.hardware_view, height=48, corner_radius=0, fg_color=theme.BG)
         head.pack(fill="x", padx=0, pady=0)
         head.pack_propagate(False)
 
         title = ctk.CTkLabel(
             head,
-            text="Sistem ve Donanım Bilgisi",
+            text="Sistem ve donanım",
             font=ctk.CTkFont(size=14, weight="bold"),
         )
         title.pack(side="left", padx=16, pady=12)
 
         self.hw_refresh_btn = ctk.CTkButton(
             head,
-            text="Yeniden Tara",
+            text="Yeniden tara",
             width=100,
             height=28,
             font=ctk.CTkFont(size=11),
-            fg_color=("gray75", "#2e343d"),
+            **theme.BUTTON_STYLE,
             command=self._load_hardware_async,
         )
         self.hw_refresh_btn.pack(side="right", padx=(6, 16), pady=10)
 
         back_btn = ctk.CTkButton(
             head,
-            text="Program Listesine Dön",
+            text="Programlara dön",
             width=140,
             height=28,
             font=ctk.CTkFont(size=11),
-            fg_color="#2563eb",
+            **theme.BUTTON_STYLE,
             command=self._show_apps_view,
         )
         back_btn.pack(side="right", padx=6, pady=10)
@@ -602,7 +570,7 @@ class MainWindow(ctk.CTk):
             self.hw_scroll,
             text="Donanım bilgileri okunuyor, lütfen bekleyin...",
             font=ctk.CTkFont(size=13),
-            text_color=("gray40", "gray70"),
+            text_color=theme.MUTED,
         )
         self.hw_loading_label.pack(pady=40)
 
@@ -610,7 +578,7 @@ class MainWindow(ctk.CTk):
         self.hw_cards_frame = ctk.CTkFrame(self.hw_scroll, fg_color="transparent")
 
         # Alt Aksiyon Çubuğu
-        hw_action_bar = ctk.CTkFrame(self.hardware_view, height=52, corner_radius=0, fg_color=("gray90", "#181b20"))
+        hw_action_bar = ctk.CTkFrame(self.hardware_view, height=52, corner_radius=0, fg_color=theme.BG)
         hw_action_bar.pack(fill="x", padx=0, pady=0)
         hw_action_bar.pack_propagate(False)
 
@@ -619,30 +587,30 @@ class MainWindow(ctk.CTk):
 
         self.hw_copy_btn = ctk.CTkButton(
             btn_box,
-            text="Özet Bilgiyi Kopyala",
+            text="Özeti kopyala",
             font=ctk.CTkFont(size=12, weight="bold"),
             height=34,
-            fg_color="#2563eb",
+            **theme.BUTTON_STYLE,
             command=self._copy_hardware_summary,
         )
         self.hw_copy_btn.pack(side="left", padx=(0, 8))
 
         self.hw_support_btn = ctk.CTkButton(
             btn_box,
-            text="Resmi Destek Sayfası",
+            text="Üretici destek sayfası",
             font=ctk.CTkFont(size=12),
             height=34,
-            fg_color=("gray75", "#2e343d"),
+            **theme.BUTTON_STYLE,
             command=self._open_manufacturer_support,
         )
         self.hw_support_btn.pack(side="left", padx=8)
 
         self.hw_wu_btn = ctk.CTkButton(
             btn_box,
-            text="Windows Update Aç",
+            text="Windows Update'i aç",
             font=ctk.CTkFont(size=12),
             height=34,
-            fg_color=("gray75", "#2e343d"),
+            **theme.BUTTON_STYLE,
             command=self._open_windows_update,
         )
         self.hw_wu_btn.pack(side="left", padx=8)
@@ -651,7 +619,7 @@ class MainWindow(ctk.CTk):
             hw_action_bar,
             text="",
             font=ctk.CTkFont(size=11),
-            text_color=("gray30", "gray75"),
+            text_color=theme.MUTED,
             anchor="e",
         )
         self.hw_status_lbl.pack(side="right", padx=16, pady=12)
@@ -697,7 +665,7 @@ class MainWindow(ctk.CTk):
         self.hw_cards_frame.pack(fill="both", expand=True)
 
         def _make_card(title_text: str):
-            c = ctk.CTkFrame(self.hw_cards_frame, corner_radius=6, fg_color=("gray92", "#1f2329"), border_width=1, border_color=("gray80", "#2d333b"))
+            c = ctk.CTkFrame(self.hw_cards_frame, corner_radius=4, fg_color=theme.SURFACE)
             c.pack(fill="x", padx=4, pady=6)
             h = ctk.CTkLabel(c, text=title_text, font=ctk.CTkFont(size=13, weight="bold"), anchor="w")
             h.pack(fill="x", padx=14, pady=(10, 6))
@@ -706,9 +674,9 @@ class MainWindow(ctk.CTk):
         def _add_kv(parent, k_text, v_text, is_warn=False, extra_fn=None):
             row = ctk.CTkFrame(parent, fg_color="transparent")
             row.pack(fill="x", padx=14, pady=2)
-            k = ctk.CTkLabel(row, text=k_text, width=150, anchor="w", font=ctk.CTkFont(size=12, weight="bold"), text_color=("gray35", "gray65"))
+            k = ctk.CTkLabel(row, text=k_text, width=150, anchor="w", font=ctk.CTkFont(size=12, weight="bold"), text_color=theme.MUTED)
             k.pack(side="left")
-            color = "#ef4444" if is_warn else ("gray10", "gray95")
+            color = theme.ERROR if is_warn else theme.TEXT
             v = ctk.CTkLabel(row, text=v_text, anchor="w", font=ctk.CTkFont(size=12), text_color=color)
             v.pack(side="left", fill="x", expand=True)
             if extra_fn:
@@ -716,7 +684,7 @@ class MainWindow(ctk.CTk):
             return v
 
         # Kart 1: Sistem ve Anakart
-        c1 = _make_card("Sistem ve Anakart")
+        c1 = _make_card("Sistem ve anakart")
         _add_kv(c1, "Üretici:", info.get("manufacturer", "Bilinmiyor"))
         _add_kv(c1, "Model:", info.get("model", "Bilinmiyor"))
         if info.get("sku"):
@@ -728,11 +696,11 @@ class MainWindow(ctk.CTk):
             if info.get("has_valid_serial"):
                 copy_btn = ctk.CTkButton(
                     row,
-                    text="Seriyi Kopyala",
+                    text="Kopyala",
                     width=85,
                     height=22,
                     font=ctk.CTkFont(size=10),
-                    fg_color=("gray75", "#2e343d"),
+                    **theme.BUTTON_STYLE,
                     command=self._copy_unmasked_serial,
                 )
                 copy_btn.pack(side="right", padx=(6, 0))
@@ -743,7 +711,7 @@ class MainWindow(ctk.CTk):
                     width=55,
                     height=22,
                     font=ctk.CTkFont(size=10),
-                    fg_color=("gray75", "#2e343d"),
+                    **theme.BUTTON_STYLE,
                     command=self._toggle_serial_mask,
                 )
                 btn.pack(side="right", padx=(8, 0))
@@ -754,12 +722,12 @@ class MainWindow(ctk.CTk):
         _add_kv(c1, "İşletim Sistemi:", info.get("os_display", "Windows"))
 
         # Kart 2: İşlemci ve Bellek
-        c2 = _make_card("İşlemci ve Bellek (CPU & RAM)")
+        c2 = _make_card("İşlemci ve bellek")
         _add_kv(c2, "İşlemci (CPU):", info.get("cpu", "Bilinmiyor"))
         _add_kv(c2, "Bellek (RAM):", info.get("ram_detail", info.get("ram_total", "Bilinmiyor")))
 
         # Kart 3: Grafik Kartları (GPU)
-        c3 = _make_card("Grafik Kartları (Ekran Kartı / GPU)")
+        c3 = _make_card("Ekran kartı")
         gpus = info.get("gpus", [])
         if gpus:
             for idx, g in enumerate(gpus, 1):
@@ -774,7 +742,7 @@ class MainWindow(ctk.CTk):
             _add_kv(c3, "Ekran Kartı:", "Bilinmiyor")
 
         # Kart 4: Depolama Birimleri (Diskler)
-        c4 = _make_card("Depolama Birimleri (Disk Sürücüleri)")
+        c4 = _make_card("Diskler")
         disks = info.get("disks", [])
         if disks:
             for idx, d in enumerate(disks, 1):
@@ -866,7 +834,7 @@ class MainWindow(ctk.CTk):
                 self.hw_status_lbl.configure(text=f"Açılamadı: {e}")
 
     def _build_bottom_bar(self):
-        bottom = ctk.CTkFrame(self, fg_color=("gray88", "#16191d"), corner_radius=0)
+        bottom = ctk.CTkFrame(self, fg_color=theme.SIDEBAR, corner_radius=0)
         bottom.pack(fill="x", padx=0, pady=0)
 
         bar = ctk.CTkFrame(bottom, fg_color="transparent")
@@ -874,9 +842,8 @@ class MainWindow(ctk.CTk):
 
         self.count_label = ctk.CTkLabel(
             bar,
-            text="Seçilen: 0 Program",
-            font=ctk.CTkFont(size=13, weight="bold"),
-            width=130,
+            text="0 program seçili",
+            font=ctk.CTkFont(size=12, weight="bold"),
             anchor="w",
         )
         self.count_label.pack(side="left")
@@ -888,13 +855,14 @@ class MainWindow(ctk.CTk):
             mid_box,
             text="Hazır.",
             font=ctk.CTkFont(size=11),
-            text_color=("gray40", "gray60"),
+            text_color=theme.MUTED,
             anchor="w",
         )
         self.status_label.pack(fill="x")
 
-        self.progress_bar = ctk.CTkProgressBar(mid_box, height=8, corner_radius=2)
-        self.progress_bar.pack(fill="x", pady=(2, 0))
+        self.progress_bar = ctk.CTkProgressBar(
+            mid_box, height=4, corner_radius=2, progress_color=theme.ACCENT, fg_color=theme.LINE
+        )
         self.progress_bar.set(0)
 
         right_box = ctk.CTkFrame(bar, fg_color="transparent")
@@ -902,36 +870,33 @@ class MainWindow(ctk.CTk):
 
         self.log_toggle_btn = ctk.CTkButton(
             right_box,
-            text="İşlem Detayları",
+            text="Ayrıntılar",
             width=110,
             height=34,
             font=ctk.CTkFont(size=11),
             command=self._toggle_console,
-            fg_color=("gray75", "#2e343d"),
-            hover_color=("gray65", "#39404b"),
+            **theme.BUTTON_STYLE,
         )
         self.log_toggle_btn.pack(side="left", padx=4)
 
         self.export_log_btn = ctk.CTkButton(
             right_box,
-            text="Logları Kaydet",
+            text="Günlüğü kaydet",
             width=100,
             height=34,
             font=ctk.CTkFont(size=11),
             command=self._export_logs,
-            fg_color=("gray75", "#2e343d"),
-            hover_color=("gray65", "#39404b"),
+            **theme.BUTTON_STYLE,
         )
         self.export_log_btn.pack(side="left", padx=4)
 
         self.cancel_btn = ctk.CTkButton(
             right_box,
-            text="İptal Et",
+            text="İptal",
             width=90,
             height=34,
             font=ctk.CTkFont(size=12, weight="bold"),
-            fg_color="#ef4444",
-            hover_color="#dc2626",
+            **theme.DANGER_STYLE,
             command=self._cancel_installation,
         )
         self.cancel_btn.pack(side="left", padx=4)
@@ -939,12 +904,11 @@ class MainWindow(ctk.CTk):
 
         self.install_btn = ctk.CTkButton(
             right_box,
-            text="Kurulumu Başlat (0)",
-            font=ctk.CTkFont(size=13, weight="bold"),
-            width=170,
+            text="Kur",
+            font=ctk.CTkFont(size=12, weight="bold"),
+            width=130,
             height=34,
-            fg_color="#2563eb",
-            hover_color="#1d4ed8",
+            **theme.PRIMARY_STYLE,
             command=self._start_installation,
         )
         self.install_btn.pack(side="left", padx=4)
@@ -960,21 +924,19 @@ class MainWindow(ctk.CTk):
         self._show_apps_view()
         self.current_category_filter = cat_id
 
-        # Sol butonların aktif rengini güncelle
-        for cid, btn in self.cat_btns.items():
-            if cid == cat_id:
-                btn.configure(fg_color="#2563eb", text_color="white")
-            else:
-                btn.configure(fg_color="transparent", text_color=("gray20", "gray85"))
-
+        self._set_active_nav(self.cat_btns[cat_id])
         self._on_filter_changed()
+
+    def _set_active_nav(self, active):
+        for item in (*self.cat_btns.values(), self.tweak_nav_btn, self.hw_nav_btn):
+            if item.active != (item is active):
+                item.set_active(item is active)
 
     def _show_apps_view(self):
         self.tweaks_view.pack_forget()
         self.hardware_view.pack_forget()
         self.apps_view.pack(fill="both", expand=True, padx=0, pady=0)
-        self.tweak_nav_btn.configure(fg_color=("gray80", "#272c34"))
-        self.hw_nav_btn.configure(fg_color=("gray80", "#272c34"))
+        self._set_active_nav(self.cat_btns[self.current_category_filter])
 
     def _show_tweaks_view(self):
         self.apps_view.pack_forget()
@@ -983,12 +945,7 @@ class MainWindow(ctk.CTk):
             self._build_tweaks_view_content()
             self._tweaks_built = True
         self.tweaks_view.pack(fill="both", expand=True, padx=0, pady=0)
-        self.tweak_nav_btn.configure(fg_color="#2563eb")
-        self.hw_nav_btn.configure(fg_color=("gray80", "#272c34"))
-
-        # Kategori butonlarının seçimini kaldır
-        for btn in self.cat_btns.values():
-            btn.configure(fg_color="transparent", text_color=("gray20", "gray85"))
+        self._set_active_nav(self.tweak_nav_btn)
 
     def _show_hardware_view(self):
         self.apps_view.pack_forget()
@@ -997,12 +954,7 @@ class MainWindow(ctk.CTk):
             self._build_hardware_view_content()
             self._hardware_built = True
         self.hardware_view.pack(fill="both", expand=True, padx=0, pady=0)
-        self.hw_nav_btn.configure(fg_color="#2563eb")
-        self.tweak_nav_btn.configure(fg_color=("gray80", "#272c34"))
-
-        # Kategori butonlarının seçimini kaldır
-        for btn in self.cat_btns.values():
-            btn.configure(fg_color="transparent", text_color=("gray20", "gray85"))
+        self._set_active_nav(self.hw_nav_btn)
 
         if not getattr(self, "_hardware_loaded", False):
             self._load_hardware_async()
@@ -1013,32 +965,57 @@ class MainWindow(ctk.CTk):
             self.after_cancel(self._search_timer)
         self._search_timer = self.after(180, self._on_filter_changed)
 
-    def _on_filter_changed(self):
-        query = self.search_var.get().strip().lower()
-        active_cat = self.current_category_filter
+    def _on_view_filter(self, _value=None):
+        self._sync_filter_text()
+        self._on_filter_changed()
 
+    def _refresh_view_filter(self):
+        """Toplu seçim veya tarama sonrası, 'Seçili' ya da 'Kurulu' görünümü açıksa listeyi yeniler."""
+        if self.view_filter.get() != "Tümü":
+            self._on_filter_changed()
+
+    def _sync_filter_text(self):
+        """Seçili bölmenin yazısı vurgu rengi üzerinde beyaz, diğerleri tema renginde görünür."""
+        current = self.view_filter.get()
+        for value, btn in self.view_filter._buttons_dict.items():
+            btn.configure(text_color="#ffffff" if value == current else theme.TEXT)
+
+    def _matches_filters(self, app) -> bool:
+        query = self.search_entry.get().strip().lower()
+        if self.current_category_filter not in ("all", app["category"]):
+            return False
+        if query and not any(query in app.get(f, "").lower() for f in ("name", "desc", "winget_id")):
+            return False
+        view = self.view_filter.get()
+        if view == "Seçili":
+            return app["id"] in self.selected_apps
+        if view == "Kurulu":
+            return app["id"] in self._all_installed_found
+        return True
+
+    def _on_filter_changed(self):
+        shown = 0
         for app in APPLICATIONS:
             row = self.app_rows.get(app["id"])
             if not row:
                 continue
-
-            matches_cat = (active_cat == "all") or (app["category"] == active_cat)
-            matches_search = (
-                (query in app["name"].lower())
-                or (query in app["desc"].lower())
-                or (query in app.get("winget_id", "").lower())
-            )
-            show = matches_cat and matches_search
-
+            show = self._matches_filters(app)
+            shown += show
             if show:
                 if row.theme_gen != self._theme_gen:
                     row.refresh_theme(self._theme_gen)
                 if not row.visible:
                     row.grid()
                     row.visible = True
-            elif not show and row.visible:
+            elif row.visible:
                 row.grid_remove()
                 row.visible = False
+
+        if shown:
+            self.empty_label.grid_forget()
+        else:
+            self.empty_label.configure(text="Bu filtreye uyan program yok.")
+            self.empty_label.grid(row=len(APPLICATIONS), column=0, pady=48)
 
         # Liste yenilendiğinde kaydırma çubuğunu en üste sıfırla (Boş ekran kalmasını önler)
         try:
@@ -1057,8 +1034,9 @@ class MainWindow(ctk.CTk):
 
     def _update_selection_ui(self):
         count = len(self.selected_apps)
-        self.count_label.configure(text=f"Seçilen: {count} Program")
-        self.install_btn.configure(text=f"Kurulumu Başlat ({count})")
+        size = format_size(sum(a.get("size_mb") or 0 for a in APPLICATIONS if a["id"] in self.selected_apps))
+        self.count_label.configure(text=f"{count} program seçili" + (f", yaklaşık {size}" if size else ""))
+        self.install_btn.configure(text=f"{count} programı kur" if count else "Kur")
 
     def _on_profile_selected(self, choice_name):
         for p in PROFILES:
@@ -1076,19 +1054,11 @@ class MainWindow(ctk.CTk):
             if should_select:
                 self.selected_apps.add(app["id"])
         self._update_selection_ui()
+        self._refresh_view_filter()
 
     def select_visible(self):
-        query = self.search_var.get().strip().lower()
-        active_cat = self.current_category_filter
-
         for app in APPLICATIONS:
-            matches_cat = (active_cat == "all") or (app["category"] == active_cat)
-            matches_search = (
-                (query in app["name"].lower())
-                or (query in app["desc"].lower())
-                or (query in app.get("winget_id", "").lower())
-            )
-            if matches_cat and matches_search:
+            if self._matches_filters(app):
                 row = self.app_rows.get(app["id"])
                 if row:
                     row.set_selected(True, notify=False)
@@ -1101,6 +1071,7 @@ class MainWindow(ctk.CTk):
         for aid, row in self.app_rows.items():
             row.set_selected(aid in self.selected_apps, notify=False)
         self._update_selection_ui()
+        self._refresh_view_filter()
         return len(self.selected_apps)
 
     def clear_selection(self):
@@ -1108,6 +1079,7 @@ class MainWindow(ctk.CTk):
         for row in self.app_rows.values():
             row.set_selected(False, notify=False)
         self._update_selection_ui()
+        self._refresh_view_filter()
 
     def uncheck_installed(self):
         removed_count = 0
@@ -1118,6 +1090,7 @@ class MainWindow(ctk.CTk):
                 self.selected_apps.discard(app["id"])
                 removed_count += 1
         self._update_selection_ui()
+        self._refresh_view_filter()
         if removed_count > 0:
             self.status_label.configure(text=f"{removed_count} adet kurulu program seçimden çıkarıldı.")
 
@@ -1174,9 +1147,10 @@ class MainWindow(ctk.CTk):
             if row:
                 row.mark_installed(True)
         self._all_installed_found.update(app_ids)
+        self._refresh_view_filter()
         total = len(self._all_installed_found)
         if total > 0:
-            self.status_label.configure(text=f"Sistem tarandı: {total} uygulama zaten kurulu.")
+            self.status_label.configure(text=f"{total} program bu bilgisayarda zaten kurulu.")
 
     def _detect_installed_background_worker(self):
         """
@@ -1230,19 +1204,30 @@ class MainWindow(ctk.CTk):
         if phase2_found:
             self.dispatch_ui(self._apply_installed_marks, phase2_found)
 
+    @staticmethod
+    def _theme_button_text() -> str:
+        return "Açık tema" if ctk.get_appearance_mode() == "Dark" else "Koyu tema"
+
     def _toggle_theme(self):
-        new_mode = "Light" if ctk.get_appearance_mode() == "Dark" else "Dark"
+        ctk.set_appearance_mode("Light" if ctk.get_appearance_mode() == "Dark" else "Dark")
+
+    def _set_appearance_mode(self, mode_string):
+        """Tema düğmeyle veya Windows ayarından değiştiğinde düz tk bileşenlerini de günceller."""
+        super()._set_appearance_mode(mode_string)
+        if not getattr(self, "cat_btns", None):
+            return
         self._theme_gen += 1
-        ctk.set_appearance_mode(new_mode)
-        is_dark = (new_mode == "Dark")
+        self.theme_btn.configure(text=self._theme_button_text())
+        for item in (*self.cat_btns.values(), self.tweak_nav_btn, self.hw_nav_btn):
+            item.refresh_theme()
         for row in self.app_rows.values():
             if row.visible:
-                row.refresh_theme_fast(is_dark, self._theme_gen)
+                row.refresh_theme(self._theme_gen)
 
     def _toggle_console(self):
         if self.console_visible:
             self.console_frame.pack_forget()
-            self.log_toggle_btn.configure(text="İşlem Detayları")
+            self.log_toggle_btn.configure(text="Ayrıntılar")
             self.console_visible = False
         else:
             if self.console_text is None:
@@ -1252,13 +1237,15 @@ class MainWindow(ctk.CTk):
                     font=ctk.CTkFont(family="Consolas", size=11),
                     wrap="word",
                     corner_radius=4,
+                    fg_color=theme.SURFACE,
+                    text_color=theme.TEXT,
                 )
                 self.console_text.pack(fill="both", expand=True, padx=16, pady=(0, 8))
                 if self.log_history:
                     self.console_text.insert("end", "\n".join(self.log_history) + "\n")
                     self.console_text.see("end")
             self.console_frame.pack(fill="x", padx=0, pady=0)
-            self.log_toggle_btn.configure(text="Detayları Gizle")
+            self.log_toggle_btn.configure(text="Ayrıntıları gizle")
             self.console_visible = True
 
     def _elevate_admin(self):
@@ -1485,6 +1472,7 @@ class MainWindow(ctk.CTk):
         self.install_btn.configure(state="disabled")
         self.cancel_btn.pack(side="left", padx=4)
         self.progress_bar.set(0)
+        self.progress_bar.pack(fill="x", pady=(2, 0))
 
         for row in self.app_rows.values():
             if row.app_data["id"] in self.selected_apps:
@@ -1526,7 +1514,7 @@ class MainWindow(ctk.CTk):
 
     def _worker_finished(self, summary: dict):
         def _update():
-            self.progress_bar.set(1.0)
+            self.progress_bar.pack_forget()
             self.install_btn.configure(state="normal")
             self.cancel_btn.pack_forget()
             self.cancel_btn.configure(state="normal")
@@ -1619,7 +1607,7 @@ class MainWindow(ctk.CTk):
                 messagebox.showerror("Hata", f"Log dosyası kaydedilemedi: {e}")
 
     def _on_tweak_scope_changed(self, choice_text):
-        if "Mevcut" in choice_text:
+        if "mevcut" in choice_text:
             self.tweak_scope = "user"
             self.status_label.configure(text="İnce ayar kapsamı: Sadece Mevcut Kullanıcı (HKCU)")
         else:

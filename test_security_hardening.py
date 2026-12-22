@@ -43,9 +43,29 @@ class TestMainWindowStarts(unittest.TestCase):
                     win.update()
                 self.assertEqual(len(win.app_rows), len(gui.APPLICATIONS))
                 win._show_tweaks_view()
+                self.assertEqual(set(win.tweak_vars), {tw["id"] for tw in gui.TWEAKS})
+                win._show_apps_view()
                 self.assertEqual(win._select_only(["git", "bilinmeyen", 5]), 1)
                 self.assertEqual(win.selected_apps, {"git"})
                 self.assertTrue(win.app_rows["git"].selected)
+
+                def visible():
+                    return {aid for aid, row in win.app_rows.items() if row.visible}
+
+                win.view_filter.set("Seçili")
+                win._on_view_filter()
+                self.assertEqual(visible(), {"git"})
+                win._apply_installed_marks({"chrome"})
+                win.view_filter.set("Kurulu")
+                win._on_view_filter()
+                self.assertEqual(visible(), {"chrome"})
+                win.view_filter.set("Tümü")
+                win.search_entry.insert(0, "7-zip")
+                win._on_filter_changed()
+                self.assertIn("7zip", visible())
+                self.assertNotIn("git", visible())
+                win._toggle_theme()
+                win.update()
             finally:
                 win.destroy()
 

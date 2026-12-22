@@ -1,140 +1,123 @@
 # -*- coding: utf-8 -*-
 """
-Format Sonrası Kurulum Sihirbazı - Uygulama Satır Bileşeni (AppItemRow)
-Yüksek performanslı, düz native Tk satırı.
+Format Sonrası Kurulum Sihirbazı - Uygulama Satırı (AppItemRow)
+Liste 200'den fazla satır içerdiği için düz tk bileşenleri kullanılır.
 """
 
 import tkinter as tk
-from typing import Optional, Dict, Any, Callable
+from typing import Any, Callable, Dict
+
 import customtkinter as ctk
+
+from ui import theme
+
+STATUS_COLORS = {
+    "normal": theme.MUTED,
+    "working": theme.TEXT,
+    "success": theme.SUCCESS,
+    "error": theme.ERROR,
+}
+
+
+def format_size(size_mb) -> str:
+    if not isinstance(size_mb, (int, float)) or size_mb <= 0:
+        return ""
+    if size_mb >= 1000:
+        return f"{size_mb / 1024:.1f} GB".replace(".", ",")
+    return f"{round(size_mb)} MB"
 
 
 class AppItemRow(tk.Frame):
-    """
-    Yüksek performanslı, düz native Tk satırı.
-    Gereksiz ara çerçeve katmanları ve 1000+ olay bağlayıcısı kaldırılmış,
-    doğrudan grid üzerinde çalışan ultra hızlı bileşen.
-    """
-
-    def __init__(self, master, app_data: Dict[str, Any], on_toggle_callback: Callable[[str, bool], None], fonts=None, **kwargs):
-        scale = getattr(ctk.ScalingTracker, "get_widget_scaling", lambda w: 1.0)(master)
-        row_height = max(46, int(round(46 * scale)))
-        super().__init__(
-            master,
-            height=row_height,
-            bg="#1f2329",
-            highlightthickness=1,
-            highlightbackground="#282d35",
-            **kwargs,
-        )
-        self.pack_propagate(False)
+    def __init__(self, master, app_data: Dict[str, Any], on_toggle_callback: Callable[[str, bool], None], fonts, **kwargs):
+        self.scale = ctk.ScalingTracker.get_widget_scaling(master)
+        super().__init__(master, height=round(50 * self.scale), cursor="hand2", **kwargs)
         self.grid_propagate(False)
-        self.grid_columnconfigure(1, weight=1)
+        self.grid_columnconfigure(2, weight=1)
+        self.grid_rowconfigure((0, 1), weight=1)
 
         self.app_data = app_data
         self.on_toggle_callback = on_toggle_callback
         self.is_installed = False
         self.visible = True
         self.selected = False
+        self.hovered = False
         self.theme_gen = 0
-        self.fonts = fonts or {
-            "title": ("Segoe UI", 10, "bold"),
-            "tag": ("Segoe UI", 8, "bold"),
-            "desc": ("Segoe UI", 9),
-            "status": ("Segoe UI", 9),
-        }
+        self.status_type = "normal"
 
-        # Onay kutusu
-        self.box = tk.Label(
+        px = self._px
+        self.box = tk.Canvas(self, width=px(18), height=px(18), highlightthickness=0, bd=0)
+        self.box.grid(row=0, column=0, rowspan=2, padx=(px(14), px(12)))
+
+        initial = next((ch for ch in app_data["name"] if ch.isalnum()), "?")
+        self.badge = tk.Label(
             self,
-            text="☐",
-            font=("Segoe UI Symbol", 13),
-            cursor="hand2",
-            bg="#1f2329",
-            fg="#6b7280",
+            text={"i": "İ", "ı": "I"}.get(initial, initial.upper()),
+            font=fonts["badge"],
+            fg="#ffffff",
+            bg=theme.CATEGORY_COLORS.get(app_data.get("category"), theme.DEFAULT_CATEGORY_COLOR),
             width=2,
-            anchor="center",
+            pady=px(4),
         )
-        self.box.grid(row=0, column=0, rowspan=2, padx=(10, 4), sticky="w")
-        self.box.bind("<Button-1>", lambda e: self.toggle())
+        self.badge.grid(row=0, column=1, rowspan=2, padx=(0, px(12)))
 
-        # Başlık etiketi
-        self.title_label = tk.Label(
-            self,
-            text=app_data["name"],
-            font=self.fonts["title"],
-            fg="#f3f4f6",
-            bg="#1f2329",
-            anchor="w",
-            cursor="hand2",
+        self.title_label = tk.Label(self, text=app_data["name"], font=fonts["title"], anchor="w", bd=0, pady=0)
+        self.title_label.grid(row=0, column=2, sticky="sw")
+        self.desc_label = tk.Label(self, text=app_data["desc"], font=fonts["desc"], anchor="w", bd=0, pady=0)
+        self.desc_label.grid(row=1, column=2, sticky="nw")
+
+        self.status_badge = tk.Label(self, text="", font=fonts["status"], anchor="e")
+        self.status_badge.grid(row=0, column=3, rowspan=2, padx=px(8), sticky="e")
+        self.size_label = tk.Label(
+            self, text=format_size(app_data.get("size_mb")), font=fonts["desc"], anchor="e", width=8
         )
-        self.title_label.grid(row=0, column=1, sticky="w", pady=(2, 0))
-        self.title_label.bind("<Button-1>", lambda e: self.toggle())
+        self.size_label.grid(row=0, column=4, rowspan=2, padx=(0, px(16)), sticky="e")
 
-        # "Sistemde Mevcut" rozeti
-        self.installed_tag = tk.Label(
-            self,
-            text="",
-            font=self.fonts["tag"],
-            fg="#10b981",
-            bg="#1f2329",
-            cursor="hand2",
-        )
-        self.installed_tag.grid(row=0, column=2, padx=6, sticky="w", pady=(2, 0))
-        self.installed_tag.bind("<Button-1>", lambda e: self.toggle())
+        self.line = tk.Frame(self, height=1)
+        self.line.place(relx=0, rely=1.0, relwidth=1, anchor="sw")
 
-        # Açıklama etiketi
-        self.desc_label = tk.Label(
-            self,
-            text=app_data["desc"],
-            font=self.fonts["desc"],
-            fg="#9ca3af",
-            bg="#1f2329",
-            anchor="w",
-            cursor="hand2",
-        )
-        self.desc_label.grid(row=1, column=1, columnspan=2, sticky="w", pady=(0, 2))
-        self.desc_label.bind("<Button-1>", lambda e: self.toggle())
+        for w in (self, self.box, self.badge, self.title_label, self.desc_label, self.status_badge, self.size_label):
+            w.bind("<Button-1>", lambda e: self.toggle())
+        self.bind("<Enter>", lambda e: self._hover(True))
+        # Fare satır içindeki bir etikete geçtiğinde vurgu sönmesin
+        self.bind("<Leave>", self._on_leave)
+        self._apply_colors()
 
-        # Durum rozeti
-        self.status_badge = tk.Label(
-            self,
-            text="",
-            font=self.fonts["status"],
-            fg="#6b7280",
-            bg="#1f2329",
-            width=12,
-            anchor="e",
-        )
-        self.status_badge.grid(row=0, column=3, rowspan=2, padx=12, sticky="e")
+    def _px(self, value: int) -> int:
+        return round(value * self.scale)
 
-        self.bind("<Button-1>", lambda e: self.toggle())
+    def _on_leave(self, event):
+        if not (0 <= event.x < self.winfo_width() and 0 <= event.y < self.winfo_height()):
+            self._hover(False)
+
+    def _hover(self, on: bool):
+        self.hovered = on
+        self._apply_colors()
 
     def _apply_colors(self):
-        is_dark = (ctk.get_appearance_mode() == "Dark")
-        self.refresh_theme_fast(is_dark)
+        pick = theme.pick
+        bg = pick(theme.SELECTED if self.selected else theme.HOVER if self.hovered else theme.SURFACE)
+        for w in (self, self.box, self.title_label, self.desc_label, self.status_badge, self.size_label):
+            w.configure(bg=bg)
+        self.title_label.configure(fg=pick(theme.TEXT))
+        self.desc_label.configure(fg=pick(theme.MUTED))
+        self.size_label.configure(fg=pick(theme.MUTED))
+        self.status_badge.configure(fg=pick(STATUS_COLORS.get(self.status_type, theme.MUTED)))
+        self.line.configure(bg=pick(theme.LINE))
+        self._draw_box()
 
-    def refresh_theme_fast(self, is_dark: bool, gen: Optional[int] = None):
-        if gen is not None:
-            self.theme_gen = gen
-        bg = ("#262c36" if self.selected else "#1f2329") if is_dark else ("#dbeafe" if self.selected else "#f9fafb")
-        border = ("#2563eb" if self.selected else "#282d35") if is_dark else ("#3b82f6" if self.selected else "#e5e7eb")
-        fg_title = "#ffffff" if is_dark else "#111827"
-        fg_desc = "#9ca3af" if is_dark else "#6b7280"
-        box_fg = ("#3b82f6" if self.selected else "#6b7280") if is_dark else ("#2563eb" if self.selected else "#9ca3af")
-
-        self.configure(bg=bg, highlightbackground=border)
-        self.box.configure(bg=bg, text="☑" if self.selected else "☐", fg=box_fg)
-        self.title_label.configure(bg=bg, fg=fg_title)
-        self.installed_tag.configure(bg=bg)
-        self.desc_label.configure(bg=bg, fg=fg_desc)
-        self.status_badge.configure(bg=bg)
+    def _draw_box(self):
+        px, accent = self._px, theme.pick(theme.ACCENT)
+        self.box.delete("all")
+        self.box.create_rectangle(
+            px(1), px(1), px(16), px(16),
+            outline=accent if self.selected else theme.pick(theme.MUTED),
+            fill=accent if self.selected else "",
+        )
+        if self.selected:
+            self.box.create_line(px(4), px(9), px(7), px(12), px(13), px(5), fill="#ffffff", width=max(2, px(2)))
 
     def refresh_theme(self, gen: int):
-        is_dark = (ctk.get_appearance_mode() == "Dark")
-        self.refresh_theme_fast(is_dark, gen)
-
-    def update_theme(self, mode: str):
+        self.theme_gen = gen
         self._apply_colors()
 
     def toggle(self):
@@ -152,16 +135,9 @@ class AppItemRow(tk.Frame):
         if installed == self.is_installed:
             return
         self.is_installed = installed
-        if installed:
-            self.installed_tag.configure(text="Sistemde Mevcut")
-        else:
-            self.installed_tag.configure(text="")
+        if not self.status_badge.cget("text") or not installed:
+            self.set_status("Kurulu" if installed else "", "success" if installed else "normal")
 
     def set_status(self, status: str, color_type: str = "normal"):
-        color_map = {
-            "normal": "#6b7280",
-            "working": "#3b82f6",
-            "success": "#10b981",
-            "error": "#ef4444",
-        }
-        self.status_badge.configure(text=status, fg=color_map.get(color_type, "#6b7280"))
+        self.status_type = color_type
+        self.status_badge.configure(text=status, fg=theme.pick(STATUS_COLORS.get(color_type, theme.MUTED)))

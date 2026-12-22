@@ -40,7 +40,7 @@ Katalog bünyesinde **204 uygulama**, **14 ana kategori**, **14 sistem optimizas
 7. **Windows İnce Ayarları ve Geri Alma (Rollback):**
    - Klasik sağ tık menüsü, dosya uzantılarını gösterme, telemetri azaltma, Bing arama kutusunu kapatma, gereksiz widget'ları gizleme, Nihai Performans Güç Planı, hızlı başlatma yönetimi ve uzun dosya yolu desteği (MAX_PATH) gibi ayarları içerir.
    - **Geri Yükleme Noktası:** Ayarlar uygulanmadan önce Windows Sistem Geri Yükleme Noktası (`Checkpoint-Computer`) oluşturulması denenir. *(Not: Temiz Windows kurulumlarında Sistem Koruması varsayılan olarak kapalı gelebilir veya Windows 24 saatlik sıklık kısıtlaması uygulayabilir).*
-   - **Kayıt Defteri Yedeği:** Yapılan değişikliklerin önceki orijinal değerleri `tweaks_backup.json` dosyasına kaydedilir ve "Tüm Ayarları Geri Al" seçeneğiyle orijinal hallerine döndürülür. Bozuk yedek dosyaları `.corrupt` uzantısıyla korunur.
+   - **Kayıt Defteri Yedeği:** Yapılan değişikliklerin önceki orijinal değerleri `tweaks_backup.json` dosyasına kaydedilir ve "Değişiklikleri geri al" düğmesiyle orijinal hallerine döndürülür. Bozuk yedek dosyaları `.corrupt` uzantısıyla korunur.
    - **Telemetri Seviyesi:** `AllowTelemetry=0` politikası Enterprise ve Education sürümlerinde tam kapatma sağlar; Home ve Pro sürümlerinde Windows bu değeri en düşük seviye olan Temel (1) olarak kabul eder.
 
 8. **İndirme ve Süreç Güvenliği:**
