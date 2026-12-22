@@ -11,13 +11,12 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import winreg
-from typing import Any, Dict, List, Tuple, Optional
+from typing import Any, Dict, List, Tuple
 import shutil
-from system_checks import ensure_secure_dir, is_admin, get_system32_path
+from system_checks import ensure_secure_dir, is_admin, get_system32_path, get_system_directory, powershell_env
 from app_logger import get_logger
 
 logger = get_logger('tweaks')
@@ -133,6 +132,16 @@ TWEAKS = [
 ]
 
 
+_GUID_PATTERN = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+
+
+def is_tweak_in_scope(tweak_id: str, scope: str) -> bool:
+    """'user' kapsamında yalnızca kullanıcı bazlı (HKCU) ayarlara izin verir."""
+    if scope != "user":
+        return True
+    return any(tw["id"] == tweak_id and tw["scope_support"] for tw in TWEAKS)
+
+
 def _load_backup() -> Dict[str, Any]:
     """tweaks_backup.json dosyasından kayıtlı önceki ayarları okur.
     Bozuk JSON görüldüğünde üzerine yazıp orijinal değerleri ezmemek için
@@ -142,7 +151,10 @@ def _load_backup() -> Dict[str, Any]:
         return {}
     try:
         with open(BACKUP_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
+            data = json.load(f)
+        if not isinstance(data, dict) or not all(isinstance(v, dict) for v in data.values()):
+            raise ValueError("beklenmeyen yedek yapısı")
+        return data
     except Exception as e:
         logger.warning(f"tweaks_backup.json bozuk veya okunamadı: {e}. Dosya .corrupt olarak yedekleniyor.")
         try:
@@ -160,8 +172,8 @@ def _load_backup() -> Dict[str, Any]:
         return {}
 
 
-def _save_backup(data: Dict[str, Any]):
-    """Önceki ayarları tweaks_backup.json dosyasına atomik şekilde kaydeder."""
+def _save_backup(data: Dict[str, Any]) -> bool:
+    """Önceki ayarları tweaks_backup.json dosyasına atomik şekilde kaydeder; başarısızsa False döner."""
     target_dir = os.path.dirname(BACKUP_FILE)
     try:
         if is_admin():
@@ -170,20 +182,24 @@ def _save_backup(data: Dict[str, Any]):
             os.makedirs(target_dir, exist_ok=True)
     except Exception as e:
         sys.stderr.write(f"[UYARI] Güvenli dizin hazırlanamadı: {e}\n")
+        return False
 
     temp_path = BACKUP_FILE + ".tmp"
     try:
         with open(temp_path, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
         os.replace(temp_path, BACKUP_FILE)
+        return True
     except Exception as e:
         sys.stderr.write(f"[UYARI] İnce ayar yedeği kaydedilemedi: {e}\n")
+        return False
 
 
-def _backup_registry_value(tweak_id: str, root_name: str, key_path: str, value_name: str):
+def _backup_registry_value(tweak_id: str, root_name: str, key_path: str, value_name: str) -> bool:
     """
     Değer değiştirilmeden önce mevcut orijinal durumu tweaks_backup.json içine kaydeder.
     Eğer değer daha önce yedeklenmişse üzerine yazmaz (orijinal fabrika/kullanıcı halini korur).
+    Orijinal değer okunamaz veya yedek kaydedilemezse False döner; bu durumda ayar uygulanmamalıdır.
     """
     backup = _load_backup()
     if tweak_id not in backup:
@@ -191,7 +207,7 @@ def _backup_registry_value(tweak_id: str, root_name: str, key_path: str, value_n
 
     entry_key = f"{root_name}\\{key_path}\\{value_name}"
     if entry_key in backup[tweak_id]:
-        return  # İlk orijinal hal zaten saklı
+        return True  # İlk orijinal hal zaten saklı
 
     root = winreg.HKEY_LOCAL_MACHINE if root_name == "HKLM" else winreg.HKEY_CURRENT_USER
     existed = False
@@ -204,8 +220,9 @@ def _backup_registry_value(tweak_id: str, root_name: str, key_path: str, value_n
             existed = True
     except FileNotFoundError:
         existed = False
-    except Exception:
-        existed = False
+    except Exception as e:
+        logger.warning(f"Orijinal değer okunamadı ({entry_key}): {e}")
+        return False
 
     backup[tweak_id][entry_key] = {
         "root": root_name,
@@ -215,12 +232,14 @@ def _backup_registry_value(tweak_id: str, root_name: str, key_path: str, value_n
         "data": val_data,
         "type": val_type,
     }
-    _save_backup(backup)
+    return _save_backup(backup)
 
 
 def _safe_write_reg(root, root_name: str, key_path: str, value_name: str, value_type: int, value_data: Any, tweak_id: str) -> bool:
     """Değeri yedekler, yazar ve geri okuma doğrulaması (read-back verification) yapar."""
-    _backup_registry_value(tweak_id, root_name, key_path, value_name)
+    if not _backup_registry_value(tweak_id, root_name, key_path, value_name):
+        sys.stderr.write(f"[HATA] Yedek alınamadığı için ayar uygulanmadı: {root_name}\\{key_path}\\{value_name}\n")
+        return False
     try:
         with winreg.CreateKey(root, key_path) as k:
             winreg.SetValueEx(k, value_name, 0, value_type, value_data)
@@ -250,7 +269,8 @@ def apply_classic_context_menu(enable=True, scope="all") -> Tuple[bool, str]:
     parent_path = r"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}"
 
     if enable:
-        _backup_registry_value(tweak_id, "HKCU", key_path, "")
+        if not _backup_registry_value(tweak_id, "HKCU", key_path, ""):
+            return False, "Mevcut durum yedeklenemediği için ayar uygulanmadı."
         try:
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key_path) as k:
                 winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "")
@@ -267,6 +287,9 @@ def apply_classic_context_menu(enable=True, scope="all") -> Tuple[bool, str]:
             try:
                 old_val = backup_info.get("data")
                 old_type = backup_info.get("type", winreg.REG_SZ)
+                # Bu anahtar bir COM DLL yolu tutar; yedekten yalnızca bilinen zararsız (boş) değer geri yazılır
+                if old_val not in (None, "") or old_type not in (None, winreg.REG_SZ, winreg.REG_EXPAND_SZ):
+                    return False, "Geri alma reddedildi: yedekteki sağ tık menüsü verisi beklenmeyen bir değer içeriyor."
                 if old_val is not None:
                     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key_path) as k:
                         winreg.SetValueEx(k, "", 0, old_type, old_val)
@@ -441,6 +464,9 @@ def apply_ultimate_performance(enable=True, scope="all") -> Tuple[bool, str]:
     powercfg_cmd = get_system32_path("powercfg.exe")
     backup = _load_backup()
 
+    def _valid_guid(value: Any) -> bool:
+        return isinstance(value, str) and re.fullmatch(_GUID_PATTERN, value) is not None
+
     if enable:
         # 1. Mevcut aktif güç planı GUID'ini yedekle (İlk orijinal planı koru, tekrar uygulamada ezme)
         try:
@@ -451,9 +477,10 @@ def apply_ultimate_performance(enable=True, scope="all") -> Tuple[bool, str]:
                     backup[tweak_id] = {}
                 if "previous_active_scheme" not in backup[tweak_id]:
                     backup[tweak_id]["previous_active_scheme"] = guid_match.group(1)
-                    _save_backup(backup)
-        except Exception:
-            pass
+                    if not _save_backup(backup):
+                        return False, "Mevcut güç planı yedeklenemediği için ayar uygulanmadı."
+        except Exception as e:
+            return False, f"Mevcut güç planı okunamadı: {e}"
 
         # 2. Sistemde zaten kayıtlı bir Nihai Performans planı var mı kontrol et (tekrarı önleme)
         target_guid = None
@@ -496,6 +523,9 @@ def apply_ultimate_performance(enable=True, scope="all") -> Tuple[bool, str]:
         # Geri alma: Önceki kaydedilen plana geri dön
         prev_scheme = backup.get(tweak_id, {}).get("previous_active_scheme")
         created_scheme = backup.get(tweak_id, {}).get("created_scheme")
+        # Yedek dosyasından gelen değerler komut satırına yalnızca geçerli GUID ise aktarılır
+        prev_scheme = prev_scheme if _valid_guid(prev_scheme) else None
+        created_scheme = created_scheme if _valid_guid(created_scheme) else None
         target = prev_scheme or "381b4222-f694-41f0-9685-ff5bb260df2e"
 
         act = subprocess.run([powercfg_cmd, "-setactive", target], capture_output=True, text=True, creationflags=creationflags, timeout=10)
@@ -603,7 +633,7 @@ def restart_explorer() -> Tuple[bool, str]:
         creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
         taskkill_cmd = get_system32_path("taskkill.exe")
         tasklist_cmd = get_system32_path("tasklist.exe")
-        explorer_cmd = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "explorer.exe")
+        explorer_cmd = os.path.join(os.path.dirname(get_system_directory()), "explorer.exe")
 
         subprocess.run([taskkill_cmd, "/f", "/im", "explorer.exe"], capture_output=True, creationflags=creationflags, timeout=8)
         time.sleep(2)  # Windows shell'in kendini otomatik ayağa kaldırması için bekle
@@ -828,22 +858,27 @@ def create_system_restore_point(description: str = "FormatSonrasi_Tweaks_Backup"
     """
     try:
         clean_desc = re.sub(r"[^A-Za-z0-9_\- ]", "", description)
+        # 24 saat sınırı yalnızca bu çağrı için kaldırılır, ardından sistemdeki önceki değer geri konur
         ps_cmd = (
-            f"try {{ "
-            f"  $drive = if ($env:SystemDrive) {{ \"$($env:SystemDrive)\\\" }} else {{ \"C:\\\" }}; "
-            f"  Enable-ComputerRestore -Drive $drive -ErrorAction SilentlyContinue; "
-            f"  $reg = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SystemRestore'; "
-            f"  if (Test-Path $reg) {{ Set-ItemProperty -Path $reg -Name 'SystemRestorePointCreationFrequency' -Value 0 -Type DWord -ErrorAction SilentlyContinue }}; "
+            "$code = 1; "
+            "$reg = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SystemRestore'; "
+            "$name = 'SystemRestorePointCreationFrequency'; "
+            "$old = (Get-ItemProperty -Path $reg -Name $name -ErrorAction SilentlyContinue).$name; "
+            "try { "
+            "  Enable-ComputerRestore -Drive \"$($env:SystemDrive)\\\" -ErrorAction SilentlyContinue; "
+            "  Set-ItemProperty -Path $reg -Name $name -Value 0 -Type DWord -ErrorAction SilentlyContinue; "
             f"  Checkpoint-Computer -Description '{clean_desc}' -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop; "
-            f"  exit 0 "
-            f"}} catch {{ "
-            f"  Write-Host $_.Exception.Message; "
-            f"  exit 1 "
-            f"}}"
+            "  $code = 0 "
+            "} catch { Write-Output $_.Exception.Message } "
+            "finally { "
+            "  if ($null -ne $old) { Set-ItemProperty -Path $reg -Name $name -Value $old -Type DWord -ErrorAction SilentlyContinue } "
+            "  else { Remove-ItemProperty -Path $reg -Name $name -ErrorAction SilentlyContinue } "
+            "}; "
+            "exit $code"
         )
-        ps_path = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+        ps_path = get_system32_path("powershell.exe")
         creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-        res = subprocess.run([ps_path, "-NoProfile", "-Command", ps_cmd], capture_output=True, text=True, timeout=90, creationflags=creationflags)
+        res = subprocess.run([ps_path, "-NoProfile", "-Command", ps_cmd], env=powershell_env(), capture_output=True, text=True, timeout=90, creationflags=creationflags)
         if res.returncode == 0:
             return True, "Sistem geri yükleme noktası başarıyla oluşturuldu."
         err_detail = (res.stdout or res.stderr).strip()

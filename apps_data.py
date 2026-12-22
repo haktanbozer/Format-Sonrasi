@@ -26,8 +26,7 @@ def _find_catalog_file() -> str:
     candidates.append(os.path.join(base_dir, "data", "catalog.json"))
     candidates.append(os.path.join(base_dir, "catalog.json"))
 
-    # 3. Çalışma dizini
-    candidates.append(os.path.abspath(os.path.join("data", "catalog.json")))
+    # Çalışma dizinine bilinçli olarak bakılmaz: katalog, yönetici yetkisiyle ne kurulacağını belirler
 
     for path in candidates:
         if os.path.isfile(path):

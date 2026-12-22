@@ -32,21 +32,14 @@ This project incorporates components from the following open source software dis
 
 ---
 
-## 5. Pillow (PIL Fork)
-- **Copyright:** (c) 2010-2026 by Jeffrey A. Clark (Alex) and contributors. (c) 1995-2011 by Fredrik Lundh and contributors.
-- **License:** Historical Permission Notice and Disclaimer (HPND) License
-- **Website:** https://python-pillow.org/
-
----
-
-## 6. Darkdetect
+## 5. Darkdetect
 - **Author:** Alberto Sottile
 - **License:** BSD 3-Clause License
 - **Website:** https://github.com/albertosottile/darkdetect
 
 ---
 
-## 7. Packaging
+## 6. Packaging
 - **Copyright:** (c) Donald Stufft and individual contributors.
 - **License:** Apache License 2.0 and BSD 2-Clause License
 - **Website:** https://github.com/pypa/packaging

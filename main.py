@@ -1,20 +1,3 @@
-GLOBAL_MUTEX = None
-
-
-def release_single_instance_mutex(mutex=None):
-    """Tekil örnek mutex'ini serbest bırakır (yükseltilmiş yeni süreçle yarış durumunu önler)."""
-    global GLOBAL_MUTEX
-    target_mutex = mutex or GLOBAL_MUTEX
-    if target_mutex and os.name == "nt":
-        try:
-            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-            kernel32.ReleaseMutex(target_mutex)
-            kernel32.CloseHandle(target_mutex)
-        except Exception:
-            pass
-    if target_mutex == GLOBAL_MUTEX:
-        GLOBAL_MUTEX = None
-
 # -*- coding: utf-8 -*-
 """
 Format Sonrası Kurulum Sihirbazı - Ana Başlatıcı
@@ -39,6 +22,26 @@ if sys.stderr is None:
 _script_dir = os.path.dirname(os.path.abspath(__file__))
 if not getattr(sys, "frozen", False) and _script_dir not in sys.path:
     sys.path.insert(0, _script_dir)
+
+
+GLOBAL_MUTEX = None
+
+
+def release_single_instance_mutex(mutex=None):
+    """Tekil örnek mutex'ini serbest bırakır (yükseltilmiş yeni süreçle yarış durumunu önler)."""
+    global GLOBAL_MUTEX
+    target_mutex = mutex or GLOBAL_MUTEX
+    if target_mutex and os.name == "nt":
+        try:
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.ReleaseMutex.argtypes = [wintypes.HANDLE]
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            kernel32.ReleaseMutex(target_mutex)
+            kernel32.CloseHandle(target_mutex)
+        except Exception:
+            pass
+    if target_mutex == GLOBAL_MUTEX:
+        GLOBAL_MUTEX = None
 
 
 def ensure_single_instance():
@@ -77,7 +80,6 @@ def main():
     t_start = time.perf_counter()
     global GLOBAL_MUTEX
     GLOBAL_MUTEX = ensure_single_instance()
-    _mutex = GLOBAL_MUTEX
     try:
         from gui import MainWindow
         t_import = time.perf_counter()
@@ -121,14 +123,10 @@ def main():
             pass
         raise e
     finally:
-        if _mutex and os.name == "nt":
-            try:
-                kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-                kernel32.ReleaseMutex(_mutex)
-                kernel32.CloseHandle(_mutex)
-            except Exception:
-                pass
+        release_single_instance_mutex()
 
 
 if __name__ == "__main__":
+    # gui.py "import main" dediğinde ikinci bir kopya değil, mutex'i tutan bu modül gelsin
+    sys.modules["main"] = sys.modules["__main__"]
     main()

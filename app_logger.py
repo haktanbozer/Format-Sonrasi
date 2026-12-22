@@ -5,6 +5,7 @@ Konsol ve yerel AppData altındaki log dosyasına standart formatta çıktı ür
 """
 
 import logging
+import logging.handlers
 import os
 import sys
 from typing import Optional
@@ -52,7 +53,9 @@ def configure_logging(level: int = logging.INFO):
     # Dosya işleyicisi
     try:
         log_path = _get_log_path()
-        fh = logging.FileHandler(log_path, encoding="utf-8", delay=True)
+        fh = logging.handlers.RotatingFileHandler(
+            log_path, maxBytes=1024 * 1024, backupCount=3, encoding="utf-8", delay=True
+        )
         fh.setFormatter(formatter)
         logger.addHandler(fh)
     except Exception:

@@ -8,15 +8,17 @@ winget export JSON ve DISM /English durum ayrıştırması yapar.
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import winreg
 from typing import Dict, Any, Tuple, List, Set, Optional
-from system_checks import get_system32_path, get_winget_path
+from system_checks import get_system32_path, get_winget_path, powershell_env
 
 # None sentinel önbellekler (Boş sonuçların her seferinde zaman aşımına girmesini önler)
 _CACHED_REGISTRY_NAMES: Optional[Set[str]] = None
 _CACHED_REGISTRY_BLOB: Optional[Tuple[Set[str], str]] = None
+_CACHED_DISPLAY_ICONS: Dict[str, str] = {}  # DisplayName (küçük harf) -> DisplayIcon
 _CACHED_WINGET_IDS: Optional[Set[str]] = None
 _CACHED_APPX_PACKAGES: Optional[Set[str]] = None
 
@@ -43,7 +45,7 @@ invalidate_verification_caches = invalidate_all_verification_caches
 
 def get_all_installed_display_names(force_refresh=False) -> Set[str]:
     """Sistemdeki tüm 32 ve 64 bit DisplayName kayıtlarını toplar."""
-    global _CACHED_REGISTRY_NAMES, _CACHED_REGISTRY_BLOB
+    global _CACHED_REGISTRY_NAMES, _CACHED_REGISTRY_BLOB, _CACHED_DISPLAY_ICONS
     if force_refresh:
         _CACHED_REGISTRY_NAMES = None
         _CACHED_REGISTRY_BLOB = None
@@ -51,6 +53,7 @@ def get_all_installed_display_names(force_refresh=False) -> Set[str]:
         return _CACHED_REGISTRY_NAMES
 
     names: Set[str] = set()
+    icons: Dict[str, str] = {}
     hives = [
         (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", winreg.KEY_WOW64_64KEY),
         (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", winreg.KEY_WOW64_32KEY),
@@ -70,7 +73,11 @@ def get_all_installed_display_names(force_refresh=False) -> Set[str]:
                     subkey = winreg.OpenKey(key, subkey_name, 0, access)
                     display_name, _ = winreg.QueryValueEx(subkey, "DisplayName")
                     if display_name and isinstance(display_name, str):
-                        names.add(display_name.strip().lower())
+                        clean = display_name.strip().lower()
+                        names.add(clean)
+                        icon, _ = winreg.QueryValueEx(subkey, "DisplayIcon")
+                        if icon and isinstance(icon, str):
+                            icons.setdefault(clean, icon)
                 except Exception:
                     pass
                 finally:
@@ -82,8 +89,28 @@ def get_all_installed_display_names(force_refresh=False) -> Set[str]:
             if key:
                 winreg.CloseKey(key)
 
+    _CACHED_DISPLAY_ICONS = icons
     _CACHED_REGISTRY_NAMES = names
     return names
+
+
+def find_icon_candidates(app_data: Dict[str, Any]) -> List[str]:
+    """Kurulu programın simgesinin okunabileceği yerleri tercih sırasıyla döner."""
+    verify_rule = app_data.get("verify", {})
+    found = []
+    for p in verify_rule.get("files", []):
+        path = os.path.expandvars(p)
+        if path.lower().endswith(".exe") and os.path.isfile(path):
+            found.append(path)
+
+    get_all_installed_display_names()
+    icons = _CACHED_DISPLAY_ICONS
+    phrases = verify_rule.get("registry_names") or [app_data.get("name", "").split("(")[0].strip()]
+    # En kısa ad en yakın eşleşmedir ("Visual Studio Code", "Visual Studio Code Insiders"dan önce gelir)
+    for name in sorted(icons, key=len):
+        if _check_registry_match_lookaround(phrases, {name}):
+            found.append(icons[name])
+    return found
 
 
 def get_all_winget_installed_ids(force_refresh=False) -> Set[str]:
@@ -95,20 +122,18 @@ def get_all_winget_installed_ids(force_refresh=False) -> Set[str]:
         return _CACHED_WINGET_IDS
 
     installed: Set[str] = set()
-    temp_json = None
-    try:
-        temp_fd, temp_json = tempfile.mkstemp(prefix="wg_exp_", suffix=".json")
-        os.close(temp_fd)
-        if os.path.exists(temp_json):
-            os.remove(temp_json)
+    winget_bin = get_winget_path()
+    if not winget_bin:
+        return installed
 
-        winget_bin = get_winget_path()
-        if not winget_bin:
-            return installed
+    temp_dir = None
+    try:
+        temp_dir = tempfile.mkdtemp(prefix="wg_exp_")
+        temp_json = os.path.join(temp_dir, "export.json")
 
         creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
         cmd = [winget_bin, "export", "-o", temp_json, "--accept-source-agreements", "--include-versions"]
-        res = subprocess.run(cmd, capture_output=True, text=True, creationflags=creationflags, timeout=20)
+        subprocess.run(cmd, capture_output=True, creationflags=creationflags, timeout=20)
 
         if os.path.exists(temp_json):
             with open(temp_json, "r", encoding="utf-8", errors="replace") as f:
@@ -136,11 +161,8 @@ def get_all_winget_installed_ids(force_refresh=False) -> Set[str]:
         except Exception:
             pass
     finally:
-        if temp_json and os.path.exists(temp_json):
-            try:
-                os.remove(temp_json)
-            except Exception:
-                pass
+        if temp_dir:
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
     _CACHED_WINGET_IDS = installed
     return installed
@@ -159,6 +181,7 @@ def get_all_appx_packages(force_refresh=False) -> Set[str]:
         cmd = [ps_bin, "-NoProfile", "-Command", "Get-AppxPackage | Select-Object -ExpandProperty Name"]
         res = subprocess.run(
             cmd,
+            env=powershell_env(),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -189,7 +212,8 @@ def _check_registry_match_lookaround(search_phrases: List[str], registered_names
         blob = _CACHED_REGISTRY_BLOB[1]
     else:
         blob = "\n" + "\n".join(registered_names).lower() + "\n"
-        _CACHED_REGISTRY_BLOB = (registered_names, blob)
+        if registered_names is _CACHED_REGISTRY_NAMES:
+            _CACHED_REGISTRY_BLOB = (registered_names, blob)
 
     for phrase in search_phrases:
         p = phrase.strip().lower()
@@ -323,7 +347,10 @@ def verify_application_installed(
     # 5. WinGet Export JSON Teyidi (Tembel yükleme; tazelemeyi yalnızca kurulum sonrası doğrulamada aç)
     if winget_id and not winget_id.startswith(("custom.", "direct.", "dism.")):
         wid_clean = winget_id.lower()
-        if winget_cache is None and allow_subprocess:
+        if winget_cache is None and allow_winget_refresh:
+            # Kurulum sonrası: hazır liste varsa kullan, yoksa tam export yerine aşağıdaki tekil sorguya geç
+            winget_cache = _CACHED_WINGET_IDS
+        elif winget_cache is None and allow_subprocess:
             winget_cache = get_all_winget_installed_ids(force_refresh=False)
         if winget_cache and wid_clean in winget_cache:
             return True, "WinGet sistem kaydı ile doğrulandı"

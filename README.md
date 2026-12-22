@@ -6,7 +6,18 @@
 
 Windows kurulumu veya format sonrası ihtiyaç duyulan temel yazılımları, geliştirici araçlarını, mühendislik paketlerini ve sistem optimizasyonlarını pratik, güvenilir ve toplu bir şekilde kurmanızı sağlayan açık kaynaklı bir masaüstü uygulamasıdır. 
 
-Katalog bünyesinde **204 uygulama**, **14 ana kategori**, **14 sistem optimizasyon ayarı** ve **8 hazır profil** yer almaktadır. Paketler öncelikli olarak Microsoft WinGet topluluk deposu üzerinden, istisnai durumlarda ise resmi üretici HTTPS bağlantılarıyla doğrulanarak kurulur.
+Katalog bünyesinde **216 uygulama**, **15 ana kategori**, **14 sistem optimizasyon ayarı** ve **8 hazır profil** yer almaktadır. Paketler öncelikli olarak Microsoft WinGet topluluk deposu üzerinden, istisnai durumlarda ise resmi üretici HTTPS bağlantılarıyla doğrulanarak kurulur.
+
+---
+
+## Arayüz
+
+- **Liste:** Yaygın programlar başta yer alır. Her satırda programın boyutu ve bilgisayarda kurulu olup olmadığı görünür. *Tümü / Seçili / Kurulu* süzgeci, arama kutusu ve kategorilerle liste daraltılır.
+- **Simgeler:** Kurulu programların simgesi doğrudan o bilgisayardaki program dosyasından okunur. Kurulu olmayan ya da simgesi okunamayan programlarda kategori renginde bir harf rozeti görünür. Kurulum bittikçe rozetlerin yerini gerçek simgeler alır.
+- **Seçim menüsü:** Listelenenleri seçme, kurulu olanları çıkarma, başarısız olanları yeniden seçme ve seçimi dosyaya kaydetme ya da dosyadan açma.
+- **Sürümler:** Programlar kurulum anındaki en son kararlı sürümle kurulur. Adında sürüm geçenler (ör. Visual Studio 2022, .NET 8, Java 17) kendi serilerinin en son güncellemesini alır.
+- **Klavye:** Tab ile bölümler, ok tuşlarıyla program satırları arasında gezilir; Boşluk satırı seçer, Ctrl+F aramaya gider.
+- **Tema:** Windows'un açık/koyu ayarını izler, sağ üstteki düğmeyle değiştirilebilir.
 
 ---
 
@@ -40,7 +51,7 @@ Katalog bünyesinde **204 uygulama**, **14 ana kategori**, **14 sistem optimizas
 7. **Windows İnce Ayarları ve Geri Alma (Rollback):**
    - Klasik sağ tık menüsü, dosya uzantılarını gösterme, telemetri azaltma, Bing arama kutusunu kapatma, gereksiz widget'ları gizleme, Nihai Performans Güç Planı, hızlı başlatma yönetimi ve uzun dosya yolu desteği (MAX_PATH) gibi ayarları içerir.
    - **Geri Yükleme Noktası:** Ayarlar uygulanmadan önce Windows Sistem Geri Yükleme Noktası (`Checkpoint-Computer`) oluşturulması denenir. *(Not: Temiz Windows kurulumlarında Sistem Koruması varsayılan olarak kapalı gelebilir veya Windows 24 saatlik sıklık kısıtlaması uygulayabilir).*
-   - **Kayıt Defteri Yedeği:** Yapılan değişikliklerin önceki orijinal değerleri `tweaks_backup.json` dosyasına kaydedilir ve "Tüm Ayarları Geri Al" seçeneğiyle orijinal hallerine döndürülür. Bozuk yedek dosyaları `.corrupt` uzantısıyla korunur.
+   - **Kayıt Defteri Yedeği:** Yapılan değişikliklerin önceki orijinal değerleri `tweaks_backup.json` dosyasına kaydedilir ve "Değişiklikleri geri al" düğmesiyle orijinal hallerine döndürülür. Bozuk yedek dosyaları `.corrupt` uzantısıyla korunur.
    - **Telemetri Seviyesi:** `AllowTelemetry=0` politikası Enterprise ve Education sürümlerinde tam kapatma sağlar; Home ve Pro sürümlerinde Windows bu değeri en düşük seviye olan Temel (1) olarak kabul eder.
 
 8. **İndirme ve Süreç Güvenliği:**
@@ -48,6 +59,9 @@ Katalog bünyesinde **204 uygulama**, **14 ana kategori**, **14 sistem optimizas
    - İndirmeler yalnızca yöneticilerin erişebildiği güvenli dizinde tutulur.
    - İndirme boyutu güvenlik katsayısı (`min(max(size*3, 50), 4096) MB`) ile beklenmeyen aşırı büyük veri transferleri engellenir.
    - Çalıştırma öncesi hash kontrolü ve ACL yetkilendirmesi ile dosya bütünlüğü sağlanır.
+   - `%ProgramData%\FormatSonrasi` dizininin sahibi ve tüm izinleri denetlenir; güvenilmeyen bir izin bulunursa dizin silinip sıfırdan kurulur (ince ayar yedeği korunur).
+   - Özgün değeri yedeklenemeyen hiçbir ince ayar uygulanmaz.
+   - "Sadece mevcut kullanıcı" kapsamında sistem geneli ayarlar atlanır.
 
 ---
 
@@ -55,14 +69,14 @@ Katalog bünyesinde **204 uygulama**, **14 ana kategori**, **14 sistem optimizas
 
 | Profil Adı | Uygulama Sayısı | Yaklaşık Boyut | Açıklama |
 |---|---|---|---|
-| **Ev ve Temel Kullanıcı** | 10 Uygulama | ~0.3 GB | Visual C++ AIO, .NET Runtime, Chrome, 7-Zip, VLC, Everything, PDF24 |
-| **Yazılımcı ve Geliştirici** | 39 Uygulama | ~5.0 GB | VS Code, Visual Studio, Git, Python, Node.js, Docker/Ollama, DBeaver, Postman |
-| **Mimar ve Mühendis** | 17 Uygulama | ~4.1 GB | DWG TrueView, FreeCAD, LibreCAD, KiCad EDA, QGIS, Blender, Cura |
-| **Sistem ve Ağ Yönetimi** | 26 Uygulama | ~0.7 GB | Sysinternals Suite, Advanced IP Scanner, Nmap, MobaXterm, Rufus, Wireshark |
-| **Grafik ve Video Kurgu** | 15 Uygulama | ~2.1 GB | CapCut, Shotcut, Kdenlive, Krita, Inkscape, Blender, OBS Studio, HandBrake |
-| **Eğitim ve Araştırma** | 16 Uygulama | ~1.6 GB | Zotero, Obsidian, Notion, Anki, GeoGebra, MiKTeX, OnlyOffice |
-| **Oyuncu Paketi** | 18 Uygulama | ~0.8 GB | Steam, Epic Games, Discord, DirectX, .NET 3.5, 7-Zip, Spotify |
-| **Ofis ve Çalışma** | 13 Uygulama | ~1.3 GB | ONLYOFFICE, Chrome, PDF24, 7-Zip, Zoom, WhatsApp |
+| **Ev ve Temel Kullanıcı** | 12 Uygulama | ~0.5 GB | Chrome, Firefox, WhatsApp, VLC, 7-Zip, PDF24, Everything ve temel çalışma zamanları |
+| **Yazılımcı ve Geliştirici** | 25 Uygulama | ~3.9 GB | VS Code, VS Community 2026, Git, Python, uv, Node.js, Java 25, DBeaver, Postman, Ollama |
+| **Mimar ve Mühendis** | 18 Uygulama | ~4.1 GB | DWG TrueView, FreeCAD, LibreCAD, KiCad, QGIS, Cura, PrusaSlicer, MeshLab, Blender |
+| **Sistem ve Ağ Yönetimi** | 27 Uygulama | ~0.7 GB | Sysinternals, Advanced IP Scanner, Nmap, Wireshark, MobaXterm, Rufus, AnyDesk, TeamViewer |
+| **Grafik ve Video Kurgu** | 15 Uygulama | ~2.1 GB | CapCut, Shotcut, Kdenlive, Krita, Inkscape, GIMP, Blender, OBS Studio, HandBrake |
+| **Eğitim ve Araştırma** | 16 Uygulama | ~1.6 GB | Zotero, Obsidian, Notion, Anki, GeoGebra, MiKTeX, ONLYOFFICE, R, RStudio |
+| **Oyuncu Paketi** | 17 Uygulama | ~0.7 GB | Steam, Epic Games, Discord, Spotify, DirectX, Vulkan, .NET 3.5, Java 8, GPU-Z |
+| **Ofis ve Çalışma** | 15 Uygulama | ~1.3 GB | ONLYOFFICE, Teams, Thunderbird, Zoom, WhatsApp, Chrome, PDF24, Acrobat Reader |
 
 ---
 
@@ -74,7 +88,7 @@ Katalog bünyesinde **204 uygulama**, **14 ana kategori**, **14 sistem optimizas
   ```powershell
   Get-FileHash .\FormatSonrasiKurulum-v1.0.zip -Algorithm SHA256
   ```
-- **Gizlilik:** Uygulama hiçbir telemetri, kullanıcı takibi veya kullanım analitiği toplamaz. Ağ bağlantıları yalnızca paket depoları (Microsoft WinGet CDN, Chocolatey, GitHub Releases ve ilgili yazılımların resmi siteleri) ile kurulur. Dell marka cihazlarda donanım bilgisi panelinde tespit edilen Servis Etiketi (Service Tag), yalnızca Dell resmi destek portalında doğrudan sürücü indirme bağlantısı sunmak amacıyla yerel olarak kullanılır ve hiçbir üçüncü taraf sunucuya aktarılmaz.
+- **Gizlilik:** Uygulama hiçbir telemetri, kullanıcı takibi veya kullanım analitiği toplamaz. Ağ bağlantıları yalnızca paket depoları (Microsoft WinGet CDN, Chocolatey, GitHub Releases ve ilgili yazılımların resmi siteleri) ile kurulur. Dell marka cihazlarda donanım bilgisi panelinde tespit edilen Servis Etiketi (Service Tag), yalnızca Dell resmi destek portalında doğrudan sürücü indirme bağlantısı sunmak amacıyla yerel olarak kullanılır ve hiçbir üçüncü taraf sunucuya aktarılmaz. Program simgeleri yalnızca yerel diskten okunur, internetten indirilmez.
 - **Yükseltilmiş Oturum ve HKCU Yönetimi:** Standart bir Windows kullanıcısı uygulamayı farklı bir yönetici hesabı kimlik bilgileriyle (Over-the-shoulder UAC) yetkilendirirse, Windows mimarisi gereği `HKCU` kayıt defteri anahtarları ve `%LOCALAPPDATA%` dizini o yönetici hesabına ait olur. Format sonrası kullanım senaryolarında ilk kullanıcı hesabı genelde zaten yöneticidir; farklı hesapla yükseltme yapıldığında uygulama kullanıcıyı başlık çubuğunda ve günlüklerde bilgilendirir.
 
 ---
@@ -90,7 +104,6 @@ Gereksinimler: Python 3.10+ ve Windows 10/11.
 ```powershell
 # Bağımlılıkları yükleyin
 pip install -r requirements.txt
-pip install -r requirements-dev.txt
 
 # Uygulamayı başlatın
 python main.py
@@ -98,6 +111,12 @@ python main.py
 
 ### 3. Testleri Çalıştırma
 ```powershell
+# Geliştirme araçlarını yükleyin
+pip install -r requirements-dev.txt
+
+# Tanımsız ad ve hatalı import denetimi
+python -m ruff check --select E9,F .
+
 # Birim testleri çalıştırın
 python -m unittest discover -v
 
@@ -148,3 +167,11 @@ Katkılarınızı memnuniyetle kabul ediyoruz! Projeye katkı sağlamak için a�
 4. **Anlamlı Commit Mesajları ile PR Açın:**
    - Commit mesajlarınızı Conventional Commits standardına uygun olarak yazın (`feat: ...`, `fix: ...`, `docs: ...`).
    - Bir Pull Request (PR) açarak sunduğunuz geliştirmeyi kısaca açıklayın.
+
+---
+
+## Lisans ve Marka Bildirimi
+
+Projenin kaynak kodu [MIT lisansı](LICENSE) ile sunulur. Kullanılan kütüphanelerin lisansları [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) dosyasındadır.
+
+Program adları ve logoları ilgili sahiplerinin markasıdır. Bu proje onlarla bağlantılı değildir ve onlar tarafından onaylanmamıştır. Depoda ve dağıtım paketinde hiçbir program logosu bulunmaz. Kurulan her program kendi lisans koşullarına tabidir.

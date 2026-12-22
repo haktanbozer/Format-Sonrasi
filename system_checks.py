@@ -10,13 +10,13 @@ import ctypes
 import functools
 import os
 import platform
+import re
 import shutil
 import socket
+import stat
 import subprocess
 import winreg
-from typing import Dict, Any, List, Optional, Set, Tuple
-
-_SECURE_DIRS_VERIFIED: Set[str] = set()
+from typing import Dict, Any, List, Optional, Tuple
 
 
 def is_admin() -> bool:
@@ -29,94 +29,281 @@ def is_admin() -> bool:
 
 SAFE_OWNERS = {"S-1-5-32-544", "S-1-5-18"}  # Administrators, SYSTEM
 
+# SDDL çıktısında güvenilir kabul edilen kimlikler (kısaltma ve tam SID biçimleri)
+_TRUSTED_SDDL_SIDS = SAFE_OWNERS | {"BA", "SY"}
+# Sahip: Administrators; korumalı DACL: yalnızca Administrators ve SYSTEM tam erişim
+_SECURE_DIR_SDDL = "O:BAG:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)"
+
+_OWNER_SECURITY_INFORMATION = 0x1
+_DACL_SECURITY_INFORMATION = 0x4
+_PROTECTED_DACL_SECURITY_INFORMATION = 0x80000000
+
+
+@functools.lru_cache(maxsize=1)
+def get_system_directory() -> str:
+    """System32 yolunu ortam değişkenine güvenmeden Windows API'sinden alır."""
+    try:
+        buf = ctypes.create_unicode_buffer(260)
+        if ctypes.windll.kernel32.GetSystemDirectoryW(buf, 260):
+            return buf.value
+    except Exception:
+        pass
+    return r"C:\Windows\System32"
+
 
 @functools.lru_cache(maxsize=32)
 def get_system32_path(binary_name: str) -> str:
-    """System32 dizinindeki sistem yürütülebilir dosyasının tam yolunu döner (binary planting önleme)."""
+    """System32 dizinindeki yürütülebilir dosyanın tam yolunu döner (binary planting önleme).
+    Dosya bulunamasa bile çıplak ad dönmez; aksi halde Windows arama sırası devreye girerdi.
+    """
     if os.name != "nt":
         return binary_name
-    sys_root = os.environ.get("SystemRoot", r"C:\Windows")
+    sys_dir = get_system_directory()
     clean_name = binary_name.strip()
-    if clean_name.lower() in ("powershell.exe", "powershell"):
-        ps = os.path.join(sys_root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-        if os.path.isfile(ps):
-            return ps
     exe_name = clean_name if clean_name.lower().endswith(".exe") else f"{clean_name}.exe"
-    cand = os.path.join(sys_root, "System32", exe_name)
-    if os.path.isfile(cand):
-        return cand
-    return clean_name
+    if exe_name.lower() == "powershell.exe":
+        return os.path.join(sys_dir, "WindowsPowerShell", "v1.0", exe_name)
+    return os.path.join(sys_dir, exe_name)
+
+
+def powershell_env(**extra: str) -> Dict[str, str]:
+    """
+    Windows PowerShell 5.1 için ortam değişkenleri. Modüller yalnızca System32'den yüklenir:
+    kullanıcı klasöründeki bir modül yönetici yetkisiyle çalışamaz ve uygulama PowerShell 7'den
+    başlatıldığında devralınan uyumsuz modül yolu yerleşik komutları bozamaz.
+    """
+    env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+    env["PSModulePath"] = os.path.join(get_system_directory(), "WindowsPowerShell", "v1.0", "Modules")
+    env.update(extra)
+    return env
+
+
+def _parse_appexec_link(data: bytes) -> List[str]:
+    """IO_REPARSE_TAG_APPEXECLINK tamponundaki metinleri döner: [paket ailesi, AUMID, hedef exe, tür]."""
+    # 8 bayt başlık (etiket, uzunluk, ayrılmış) + 4 bayt sürüm, ardından NUL ile ayrılmış UTF-16 metinler
+    if len(data) < 12:
+        return []
+    length = int.from_bytes(data[4:6], "little")
+    return data[12:8 + length].decode("utf-16-le", errors="replace").split("\0")
+
+
+def _read_reparse_data(path: str) -> bytes:
+    """Reparse point'i takip etmeden ham verisini okur."""
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.DeviceIoControl.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+                                    wintypes.LPVOID, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    # FILE_READ_ATTRIBUTES, tüm paylaşım, OPEN_EXISTING, BACKUP_SEMANTICS | OPEN_REPARSE_POINT
+    handle = k32.CreateFileW(path, 0x80, 0x7, None, 3, 0x02200000, None)
+    if handle is None or handle == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        buf = ctypes.create_string_buffer(16384)
+        returned = wintypes.DWORD()
+        if not k32.DeviceIoControl(handle, 0x900A8, None, 0, buf, len(buf), ctypes.byref(returned), None):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return buf.raw[:returned.value]
+    finally:
+        k32.CloseHandle(handle)
+
+
+def _is_genuine_winget_alias(path: str) -> bool:
+    """
+    %LOCALAPPDATA% kullanıcı tarafından yazılabildiği için oradaki winget.exe'nin gerçekten
+    Microsoft App Installer paketine işaret eden bir uygulama takma adı olduğunu doğrular.
+    """
+    try:
+        if getattr(os.lstat(path), "st_reparse_tag", 0) != 0x8000001B:  # IO_REPARSE_TAG_APPEXECLINK
+            return False
+        fields = _parse_appexec_link(_read_reparse_data(path))
+        if len(fields) < 3 or fields[0].lower() != "microsoft.desktopappinstaller_8wekyb3d8bbwe":
+            return False
+        base = os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "WindowsApps",
+                            "Microsoft.DesktopAppInstaller_")
+        target = os.path.normpath(fields[2]).lower()
+        return target.startswith(base.lower()) and target.endswith("\\winget.exe")
+    except (OSError, ValueError):
+        return False
 
 
 @functools.lru_cache(maxsize=1)
 def get_winget_path() -> str:
-    """Güvenli WinGet yürütülebilir dosya yolunu çözümler (göreli yol ve binary planting önleme)."""
+    """Doğrulanmış WinGet yolunu döner; güvenilir bir kopya bulunamazsa boş metin döner."""
     if os.name != "nt":
         return "winget"
-    # 1. Kullanıcı profili App Execution Alias
+    # 1. Kullanıcı profili App Execution Alias (yalnızca gerçek App Installer takma adı ise)
     local_app_data = os.environ.get("LOCALAPPDATA", "")
     if local_app_data:
-        p1 = os.path.join(local_app_data, "Microsoft", "WindowsApps", "winget.exe")
-        if os.path.isfile(p1):
-            return p1
-    # 2. Program Files WindowsApps DesktopAppInstaller
-    pf = os.environ.get("ProgramFiles", r"C:\Program Files")
-    wa = os.path.join(pf, "WindowsApps")
-    if os.path.isdir(wa):
-        try:
-            for entry in os.listdir(wa):
-                if entry.startswith("Microsoft.DesktopAppInstaller_") and entry.endswith("_8wekyb3d8bbwe"):
-                    cand = os.path.join(wa, entry, "winget.exe")
-                    if os.path.isfile(cand):
-                        return cand
-        except Exception:
-            pass
-    # 3. Güvenli mutlak PATH yolu (çalışma dizini dışı)
-    w = shutil.which("winget")
-    if w and os.path.isabs(w) and not w.lower().startswith(os.getcwd().lower()):
-        return w
-    return "winget.exe"
+        alias = os.path.join(local_app_data, "Microsoft", "WindowsApps", "winget.exe")
+        if _is_genuine_winget_alias(alias):
+            return alias
+    # 2. Program Files WindowsApps DesktopAppInstaller (en yeni sürüm)
+    wa = os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "WindowsApps")
+    try:
+        found = []
+        for entry in os.listdir(wa):
+            m = re.fullmatch(r"Microsoft\.DesktopAppInstaller_([\d.]+)_[^_]*__8wekyb3d8bbwe", entry)
+            cand = os.path.join(wa, entry, "winget.exe")
+            if m and os.path.isfile(cand):
+                found.append((tuple(int(n) for n in m.group(1).split(".") if n), cand))
+        if found:
+            return max(found)[1]
+    except OSError:
+        pass
+    return ""
+
+
+def shell_execute_unelevated(target: str, arguments: str = "") -> bool:
+    """
+    Hedefi masaüstünü çalıştıran Explorer sürecine açtırır. Böylece yönetici yetkili bu süreçten
+    başlatılan tarayıcı normal kullanıcı yetkisiyle açılır.
+    """
+    if os.name != "nt":
+        return False
+    script = (
+        "$ErrorActionPreference = 'Stop'; "
+        "$w = (New-Object -ComObject Shell.Application).Windows(); "
+        "$h = 0; "
+        "$d = $w.FindWindowSW(0, [Type]::Missing, 8, [ref]$h, 1); "  # 8: masaüstü, 1: dispatch nesnesi gerekli
+        "$d.Document.Application.ShellExecute($env:FS_TARGET, $env:FS_ARGS)"
+    )
+    try:
+        res = subprocess.run(
+            [get_system32_path("powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", script],
+            env=powershell_env(FS_TARGET=target, FS_ARGS=arguments),
+            capture_output=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        return res.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def is_reparse_point(path: str) -> bool:
-    """Yolun reparse point (junction / sembolik bağ) olup olmadığını denetler."""
-    if not os.path.exists(path):
-        return False
-    if os.path.islink(path):
-        return True
+    """Yolun reparse point (junction / sembolik bağ) olup olmadığını hedefi takip etmeden denetler."""
     try:
-        attrs = os.stat(path).st_file_attributes
-        return bool(attrs & 0x400)  # FILE_ATTRIBUTE_REPARSE_POINT (1024)
-    except Exception:
+        st = os.lstat(path)
+    except OSError:
         return False
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)
 
 
-def _owner_sid(path: str) -> str:
-    """Belirtilen dizinin sahibinin SID değerini PowerShell Get-Acl ile döner."""
-    if os.name != "nt":
-        return "S-1-5-32-544"
-    ps_exe = get_system32_path("powershell.exe")
-    ps_cmd = "(Get-Acl -LiteralPath $env:FS_DIR).GetOwner([System.Security.Principal.SecurityIdentifier]).Value"
-    creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+def _sddl_is_trusted(sddl: str) -> bool:
+    """Sahip güvenilir, DACL korumalı ve tüm izinler yalnızca Administrators/SYSTEM'e ait ise True döner."""
+    m = re.match(r"O:(?P<owner>S-[\d-]+|[A-Z]{2})(?:G:(?:S-[\d-]+|[A-Z]{2}))?D:(?P<flags>[A-Z]*)(?P<aces>(?:\([^()]*\))+)", sddl)
+    if not m or m["owner"] not in _TRUSTED_SDDL_SIDS or "P" not in m["flags"]:
+        return False
+    for ace in re.findall(r"\(([^()]*)\)", m["aces"]):
+        fields = ace.split(";")
+        if len(fields) != 6 or fields[0] != "A" or fields[5] not in _TRUSTED_SDDL_SIDS:
+            return False
+    return True
+
+
+def _advapi():
+    from ctypes import wintypes
+    adv = ctypes.WinDLL("advapi32", use_last_error=True)
+    adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
+    adv.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = [
+        ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
+    adv.GetNamedSecurityInfoW.argtypes = [
+        wintypes.LPCWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    adv.GetNamedSecurityInfoW.restype = wintypes.DWORD
+    adv.SetFileSecurityW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_void_p]
+    return adv
+
+
+def _local_free(ptr):
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.LocalFree.argtypes = [ctypes.c_void_p]
+    k32.LocalFree.restype = ctypes.c_void_p
+    k32.LocalFree(ptr)
+
+
+def _get_sddl(path: str) -> str:
+    """Dizinin sahip ve DACL bilgisini SDDL metni olarak döner."""
+    adv = _advapi()
+    info = _OWNER_SECURITY_INFORMATION | _DACL_SECURITY_INFORMATION
+    sd = ctypes.c_void_p()
+    err = adv.GetNamedSecurityInfoW(path, 1, info, None, None, None, None, ctypes.byref(sd))  # 1: SE_FILE_OBJECT
+    if err:
+        raise ctypes.WinError(err)
+    text = ctypes.c_void_p()
     try:
-        r = subprocess.run(
-            [ps_exe, "-NoProfile", "-Command", ps_cmd],
-            env=dict(os.environ, FS_DIR=path),
-            capture_output=True,
-            text=True,
-            timeout=20,
-            creationflags=creationflags,
-        )
-        return r.stdout.strip()
-    except Exception:
-        return ""
+        if not adv.ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, 1, info, ctypes.byref(text), None):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return ctypes.wstring_at(text.value)
+    finally:
+        if text:
+            _local_free(text)
+        _local_free(sd)
+
+
+def _with_secure_descriptor(fn):
+    """fn'i güvenli dizin güvenlik tanımlayıcısıyla çağırır; fn 0 dönerse OSError fırlatır."""
+    sd = ctypes.c_void_p()
+    if not _advapi().ConvertStringSecurityDescriptorToSecurityDescriptorW(_SECURE_DIR_SDDL, 1, ctypes.byref(sd), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if not fn(sd):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        _local_free(sd)
+
+
+def _create_secure_dir(path: str):
+    """Dizini, izinleri daha oluşturulduğu anda kısıtlı olacak şekilde oluşturur (yarış penceresi yok).
+    Dizin zaten varsa hata verir.
+    """
+    from ctypes import wintypes
+
+    class SecurityAttributes(ctypes.Structure):
+        _fields_ = [("nLength", wintypes.DWORD), ("lpSecurityDescriptor", ctypes.c_void_p),
+                    ("bInheritHandle", wintypes.BOOL)]
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateDirectoryW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(SecurityAttributes)]
+
+    def _create(sd):
+        attrs = SecurityAttributes(ctypes.sizeof(SecurityAttributes), sd, False)
+        ok = k32.CreateDirectoryW(path, ctypes.byref(attrs))
+        return ok
+
+    _with_secure_descriptor(_create)
+
+
+def _lock_down_dir(path: str):
+    """Güvenilmeyen dizinin sahipliğini alır ve DACL'sini tümüyle değiştirir (açık izinler dahil)."""
+    subprocess.run([get_system32_path("takeown.exe"), "/f", path, "/a"],
+                   capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=30)
+    adv = _advapi()
+    info = _DACL_SECURITY_INFORMATION | _PROTECTED_DACL_SECURITY_INFORMATION
+    _with_secure_descriptor(lambda sd: adv.SetFileSecurityW(path, info, sd))
+
+
+def _read_tweak_backups(path: str) -> Dict[str, bytes]:
+    """Dizin yeniden kurulurken korunacak ince ayar yedeklerini okur (bağları takip etmez)."""
+    saved: Dict[str, bytes] = {}
+    for fname in os.listdir(path):
+        fpath = os.path.join(path, fname)
+        if fname.startswith("tweaks_backup.json") and not is_reparse_point(fpath) and os.path.isfile(fpath):
+            if os.path.getsize(fpath) <= 1024 * 1024:
+                with open(fpath, "rb") as bf:
+                    saved[fname] = bf.read()
+    return saved
 
 
 def ensure_secure_dir(path: str) -> str:
     """
-    Yalnızca Administrators ve SYSTEM'in sahip olduğu ve tam erişime sahip olduğu
-    güvenli bir dizin oluşturur veya doğrular.
-    Standart kullanıcı sahipliğinde veya reparse point (junction) tespit edilirse silinir ve yeniden kurulur.
+    Yalnızca Administrators ve SYSTEM'in erişebildiği bir dizin oluşturur veya doğrular.
+    Mevcut dizinin sahibi ya da izinlerinden herhangi biri güvenilir değilse (ör. standart bir kullanıcı
+    önceden oluşturduysa) dizin kilitlenir, içeriği silinir ve sıfırdan kurulur; yalnızca
+    tweaks_backup.json yedekleri korunur (geri alma bunları ayrıca beyaz listeyle doğrular).
     Hata durumunda RuntimeError fırlatır (asla %TEMP%'e düşmez).
     """
     if os.name != "nt":
@@ -124,97 +311,40 @@ def ensure_secure_dir(path: str) -> str:
         return path
 
     abs_path = os.path.abspath(path)
-    if abs_path.lower() in _SECURE_DIRS_VERIFIED:
-        if os.path.isdir(abs_path) and not is_reparse_point(abs_path):
-            return abs_path
 
-    # 1. Eğer FormatSonrasi alt dizini ise önce ana C:\ProgramData\FormatSonrasi kökünü güvenceye al
+    # Önce ana C:\ProgramData\FormatSonrasi kökünü güvenceye al
     program_data = os.environ.get("ProgramData", r"C:\ProgramData")
     root_base = os.path.abspath(os.path.join(program_data, "FormatSonrasi"))
-    if abs_path.lower() != root_base.lower() and abs_path.lower().startswith(root_base.lower() + os.sep):
+    if abs_path.lower().startswith(root_base.lower() + os.sep):
         ensure_secure_dir(root_base)
 
-    # 2. Reparse point (junction / symlink) temizliği (junction hijacking önleme)
-    if is_reparse_point(abs_path):
-        try:
-            if os.path.islink(abs_path):
-                os.unlink(abs_path)
-            else:
-                os.rmdir(abs_path)
-        except Exception as e:
-            raise RuntimeError(f"Reparse point (junction) temizlenemedi: {abs_path} ({e})")
-
-    # 3. Dosya veya yetkisiz kullanıcı sahipliğindeki klasör temizliği
-    if os.path.exists(abs_path):
-        if not os.path.isdir(abs_path):
+    try:
+        if is_reparse_point(abs_path):
+            # Yalnızca bağın kendisini kaldırır, hedefe dokunmaz
             try:
-                os.remove(abs_path)
-            except Exception as e:
-                raise RuntimeError(f"Güvenli dizin yolundaki dosya temizlenemedi: {abs_path} ({e})")
-        else:
-            owner = _owner_sid(abs_path)
-            if owner not in SAFE_OWNERS:
-                # Standart kullanıcı veya farklı sahiplik:
-                # tweaks_backup.json dosyasını korumak için klasörü silmek yerine
-                # sahipliği Administrators grubuna devral.
-                preserved_backups = {}
-                try:
-                    for fname in os.listdir(abs_path):
-                        if fname.startswith("tweaks_backup.json"):
-                            fpath = os.path.join(abs_path, fname)
-                            if os.path.isfile(fpath):
-                                with open(fpath, "rb") as bf:
-                                    preserved_backups[fname] = bf.read()
-                except Exception:
-                    pass
+                os.rmdir(abs_path)
+            except OSError:
+                os.unlink(abs_path)
+        elif os.path.lexists(abs_path) and not os.path.isdir(abs_path):
+            os.remove(abs_path)
 
-                takeown_exe = get_system32_path("takeown.exe")
-                cflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-                subprocess.run([takeown_exe, "/f", abs_path, "/a"], capture_output=True, creationflags=cflags)
-                owner = _owner_sid(abs_path)
-                if owner not in SAFE_OWNERS:
-                    # Sahiplik devralınamadıysa güvenilmez dizini temizle ama yedeği koru
-                    shutil.rmtree(abs_path, ignore_errors=True)
-                    os.makedirs(abs_path, exist_ok=True)
-                    for fname, bdata in preserved_backups.items():
-                        try:
-                            with open(os.path.join(abs_path, fname), "wb") as bf:
-                                bf.write(bdata)
-                        except Exception:
-                            pass
+        saved: Dict[str, bytes] = {}
+        if os.path.isdir(abs_path):
+            if _sddl_is_trusted(_get_sddl(abs_path)):
+                return abs_path
+            _lock_down_dir(abs_path)
+            saved = _read_tweak_backups(abs_path)
+            shutil.rmtree(abs_path)
 
-    os.makedirs(abs_path, exist_ok=True)
-    creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        _create_secure_dir(abs_path)
+        for fname, bdata in saved.items():
+            with open(os.path.join(abs_path, fname), "wb") as bf:
+                bf.write(bdata)
 
-    takeown_exe = get_system32_path("takeown.exe")
-    icacls_exe = get_system32_path("icacls.exe")
-
-    # Sahipliği Administrators grubuna ver
-    subprocess.run(
-        [takeown_exe, "/f", abs_path, "/a"],
-        capture_output=True,
-        creationflags=creationflags,
-    )
-
-    # İzinleri yalnızca Administrators ve SYSTEM ile sınırla
-    r = subprocess.run(
-        [
-            icacls_exe, abs_path,
-            "/inheritance:r",
-            "/grant:r", "*S-1-5-32-544:(OI)(CI)F",  # Administrators
-            "/grant:r", "*S-1-5-18:(OI)(CI)F",       # SYSTEM
-        ],
-        capture_output=True,
-        creationflags=creationflags,
-    )
-    owner = _owner_sid(abs_path)
-    if r.returncode != 0 or owner not in SAFE_OWNERS:
-        raise RuntimeError(f"Güvenli dizin oluşturulamadı veya sahipliği doğrulanamadı: {abs_path} (Sahip: {owner})")
-
-    if is_reparse_point(abs_path):
-        raise RuntimeError(f"Güvenli dizin bir reparse point (junction) olarak tespit edildi: {abs_path}")
-
-    _SECURE_DIRS_VERIFIED.add(abs_path.lower())
+        if is_reparse_point(abs_path) or not _sddl_is_trusted(_get_sddl(abs_path)):
+            raise RuntimeError("izinler doğrulanamadı")
+    except Exception as e:
+        raise RuntimeError(f"Güvenli dizin oluşturulamadı veya doğrulanamadı: {abs_path} ({e})") from e
     return abs_path
 
 
@@ -316,6 +446,10 @@ def check_winget_availability() -> Dict[str, Any]:
     try:
         creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
         winget_bin = get_winget_path()
+        if not winget_bin:
+            # Kullanıcı bu arada WinGet kurarsa sonraki denetimde yeniden aransın
+            get_winget_path.cache_clear()
+            raise FileNotFoundError("doğrulanmış bir winget.exe yok (App Installer paketini Microsoft Store'dan kurun)")
         res = subprocess.run(
             [winget_bin, "--version"],
             capture_output=True,

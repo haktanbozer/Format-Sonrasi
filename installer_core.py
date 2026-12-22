@@ -8,6 +8,7 @@ Güvenli geçici dosyalar, HTTPS zorunluluğu, SHA-256 hash doğrulaması ve gir
 import ctypes
 import hashlib
 import io
+import json
 import os
 import re
 import subprocess
@@ -22,7 +23,7 @@ from typing import Callable, List, Dict, Any, Set, Tuple, Optional
 
 from verifier import verify_application_installed, invalidate_registry_cache, invalidate_all_verification_caches
 from session_manager import SessionManager
-from system_checks import is_admin, ensure_secure_dir, get_system32_path, get_winget_path
+from system_checks import ensure_secure_dir, get_system32_path, get_winget_path, powershell_env
 from app_logger import get_logger
 
 logger = get_logger("installer_core")
@@ -95,6 +96,56 @@ class StrictHTTPSRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def _version_tuple(version: str) -> Tuple[int, ...]:
+    return tuple(int(n) for n in version.split("."))
+
+
+def resolve_github_latest(app: Dict[str, Any]) -> Optional[Dict[str, str]]:
+    """
+    'github_latest' tanımlı programın son kararlı sürümünü bulur: {version, download_url, sha256}.
+    Beklenmeyen bir yanıtta, özet bilgisi yoksa veya sürüm katalogdakinden eskiyse None döner;
+    çağıran katalogdaki sabit sürümü kullanır. Yayıncı imzası kurulumdan önce ayrıca denetlenir.
+    """
+    source = app.get("github_latest")
+    if not source or not app.get("publisher"):
+        return None
+    repo = source["repo"]
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/releases/latest",
+        headers={"User-Agent": "FormatSonrasi", "Accept": "application/vnd.github+json"},
+    )
+    try:
+        with urllib.request.build_opener(StrictHTTPSRedirectHandler()).open(req, timeout=15) as resp:
+            release = json.loads(resp.read(4 * 1024 * 1024))
+        version = release["tag_name"].removeprefix("v")
+        if not re.fullmatch(r"\d+(\.\d+){1,3}", version):
+            return None
+        if _version_tuple(version) < _version_tuple(app["pinned_version"]):
+            return None
+        name = source["asset"].format(version=version)
+        asset = next(a for a in release["assets"] if a["name"] == name)
+        url, digest = asset["browser_download_url"], asset.get("digest") or ""
+        if not url.startswith(f"https://github.com/{repo}/releases/download/"):
+            return None
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+            return None
+        return {"version": version, "download_url": url, "sha256": digest.split(":")[1]}
+    except Exception as e:
+        logger.info(f"Son sürüm öğrenilemedi ({repo}): {e}")
+        return None
+
+
+def _subject_common_name(subject: str) -> str:
+    """Sertifika konusundaki CN alanını döner; tırnaklı alanların içindeki virgül ve 'CN=' metnini ayırır."""
+    for m in re.finditer(r'\s*([^=,"]+)=("(?:[^"]|"")*"|[^,]*)(?:,|$)', subject):
+        if m.group(1).strip().upper() == "CN":
+            value = m.group(2).strip()
+            if value.startswith('"') and value.endswith('"') and len(value) >= 2:
+                value = value[1:-1].replace('""', '"')
+            return value.strip()
+    return ""
+
+
 def request_admin_elevation() -> bool:
     """Programı yönetici olarak güvenle (komut enjeksiyonu korumalı) yeniden başlatır.
     Kullanıcı UAC onayını verirse True, reddederse False döner.
@@ -161,9 +212,18 @@ class InstallationWorker(threading.Thread):
             self.current_process = None
 
     def cancel(self):
-        """Devam eden ve sıradaki kurulumları iptal eder."""
+        """Devam eden ve sıradaki kurulumları iptal eder. Arayüzü dondurmamak için süreç arka planda sonlandırılır."""
         self.is_cancelled = True
-        self._kill_current_process()
+        threading.Thread(target=self._kill_current_process, daemon=True).start()
+
+    def _start_process(self, cmd: List[str], **kwargs) -> subprocess.Popen:
+        """Alt süreci başlatır; tam başlatma anında gelen iptalin gözden kaçmasını önler."""
+        creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        proc = subprocess.Popen(cmd, creationflags=creationflags, **kwargs)
+        self.current_process = proc
+        if self.is_cancelled:
+            self._kill_current_process()
+        return proc
 
     def run(self):
         total = len(self.app_list)
@@ -213,7 +273,7 @@ class InstallationWorker(threading.Thread):
                     reboot_required = True
                     task_ok = SessionManager.mark_reboot_required()
                     if not task_ok:
-                        self.on_log(f"    [UYARI] Otomatik devam görevi zamanlanamadı. Sistemi yeniden başlattıktan sonra uygulamayı lütfen elle açın.")
+                        self.on_log("    [UYARI] Otomatik devam görevi zamanlanamadı. Sistemi yeniden başlattıktan sonra uygulamayı lütfen elle açın.")
                     self.on_log(f"    [YENİDEN BAŞLATMA] '{app_name}' sistem yeniden başlatması istiyor.")
 
                 # Kurulum sonrası hafif kayıt defteri önbelleğini yenile ve gerçek doğrulama motorunu çalıştır
@@ -277,7 +337,7 @@ class InstallationWorker(threading.Thread):
             if failed == 0:
                 SessionManager.finish_session()
             else:
-                self.on_log(f"\n[BİLGİ] {failed} uygulama tamamlanamadı. Oturum açık tutuldu; 'Başarısızları Seç' butonu ile tekrar deneyebilirsiniz.")
+                self.on_log(f"\n[BİLGİ] {failed} uygulama tamamlanamadı. Oturum açık tutuldu; 'Seçim' menüsünden başarısız olanları seçip tekrar deneyebilirsiniz.")
 
         summary = {
             "total": total,
@@ -319,16 +379,14 @@ class InstallationWorker(threading.Thread):
         ]
 
         start_time = time.time()
-        creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
         try:
-            self.current_process = subprocess.Popen(
+            proc = self._start_process(
                 cmd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                creationflags=creationflags,
             )
         except Exception as e:
             return False, f"Başlatılamadı: {e}", False, False
@@ -347,7 +405,7 @@ class InstallationWorker(threading.Thread):
         timer.start()
 
         try:
-            for line in iter(self.current_process.stdout.readline, ""):
+            for line in iter(proc.stdout.readline, ""):
                 if self.is_cancelled or timed_out.is_set():
                     break
                 clean_line = line.strip()
@@ -363,9 +421,8 @@ class InstallationWorker(threading.Thread):
                 self._kill_current_process()
                 return False, "Kullanıcı tarafından iptal edildi", False, False
 
-            if self.current_process:
-                self.current_process.wait(timeout=30)
-                ret_code = self.current_process.returncode
+            proc.wait(timeout=30)
+            ret_code = proc.returncode
         except subprocess.TimeoutExpired:
             self._kill_current_process()
             return False, "Zaman aşımı", False, False
@@ -395,7 +452,7 @@ class InstallationWorker(threading.Thread):
 
     def _verify_authenticode(self, path: str, publisher: Optional[str] = None) -> Tuple[bool, str]:
         """PowerShell Get-AuthenticodeSignature ile güvenli imza ve yayıncı kontrolü yapar."""
-        env = dict(os.environ, FS_PATH=path)
+        env = powershell_env(FS_PATH=path)
         ps = (
             "$s = Get-AuthenticodeSignature -LiteralPath $env:FS_PATH; "
             "$s.Status.ToString(); "
@@ -413,12 +470,13 @@ class InstallationWorker(threading.Thread):
                 creationflags=creationflags,
             )
             lines = [line.strip() for line in r.stdout.strip().splitlines() if line.strip()]
-            status = lines[0] if lines else "Unknown"
+            if not lines:
+                return False, f"İmza okunamadı: {r.stderr.strip()[:300] or 'PowerShell yanıt vermedi'}"
+            status = lines[0]
             subject = lines[1] if len(lines) > 1 else ""
             # Tam CN= eşleşmesi — substring kontrolü "Tim Kosse Evil Corp" gibi sahte CN'leri geçirir.
             if publisher:
-                m = re.search(r"(?:^|,\s*)CN=([^,]+)", subject)
-                cn = m.group(1).strip().strip('"') if m else ""
+                cn = _subject_common_name(subject)
                 ok = (status == "Valid") and (publisher.lower() == cn.lower())
             else:
                 ok = (status == "Valid")
@@ -438,6 +496,13 @@ class InstallationWorker(threading.Thread):
 
     def _install_direct_exe(self, index: int, total: int, app: Dict[str, Any]) -> Tuple[bool, str, bool, bool]:
         app_name = app["name"]
+        if app.get("github_latest"):
+            latest = resolve_github_latest(app)
+            if latest:
+                app = {**app, **latest}
+                self.on_log(f"[{index}/{total}] [BİLGİ] '{app_name}' için son sürüm: {latest['version']}")
+            else:
+                self.on_log(f"[{index}/{total}] [BİLGİ] '{app_name}' son sürümü öğrenilemedi, {app.get('pinned_version')} kurulacak.")
         download_url = app["download_url"]
         silent_args = app.get("silent_args", ["/quiet", "/norestart"])
         expected_sha256 = app.get("sha256")
@@ -479,13 +544,16 @@ class InstallationWorker(threading.Thread):
             )
             # HTTP Downgrade ve hedef alan adı kontrolü yapan özel yönlendirme yöneticisi
             opener = urllib.request.build_opener(StrictHTTPSRedirectHandler())
-            with opener.open(req, timeout=120) as resp:
+            download_deadline = time.monotonic() + get_app_timeout(app, default_sec=1800)
+            with opener.open(req, timeout=30) as resp:
                 with os.fdopen(temp_fd, "wb") as f:
                     temp_fd = None  # fdopen sahiplendi
                     while True:
                         if self.is_cancelled:
                             self.on_log(f"[{index}/{total}] [İPTAL] '{app_name}' indirmesi kullanıcı tarafından durduruldu.\n")
                             return False, "Kullanıcı tarafından iptal edildi", False, False
+                        if time.monotonic() > download_deadline:
+                            raise TimeoutError("İndirme süresi sınırı aşıldı.")
                         chunk = resp.read(65536)
                         if not chunk:
                             break
@@ -501,7 +569,7 @@ class InstallationWorker(threading.Thread):
                 if calculated_hash != expected_sha256.lower():
                     self.on_log(f"[{index}/{total}] [GÜVENLİK ENGELİ] SHA-256 bütünlük doğrulaması başarısız!\n")
                     return False, "Hash Uyuşmazlığı (Dosya değiştirilmiş olabilir)", False, False
-                self.on_log(f"    > SHA-256 bütünlük doğrulaması başarılı.")
+                self.on_log("    > SHA-256 bütünlük doğrulaması başarılı.")
 
             if not expected_sha256 or expected_pub:
                 ok, sig_info = self._verify_authenticode(temp_exe, publisher=expected_pub)
@@ -527,11 +595,10 @@ class InstallationWorker(threading.Thread):
             timeout_sec = get_app_timeout(app, default_sec=600)
             self.on_log(f"[{index}/{total}] [KURULUYOR] '{app_name}' sessiz kurulum çalıştırılıyor...")
             cmd = [temp_exe] + silent_args
-            creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-            self.current_process = subprocess.Popen(cmd, creationflags=creationflags)
+            proc = self._start_process(cmd)
             try:
-                self.current_process.wait(timeout=timeout_sec)
-                ret_code = self.current_process.returncode
+                proc.wait(timeout=timeout_sec)
+                ret_code = proc.returncode
             except subprocess.TimeoutExpired:
                 self.on_log(f"[{index}/{total}] [ZAMAN AŞIMI] '{app_name}' sessiz kurulumu {timeout_sec // 60} dakika zaman aşımına uğradı.\n")
                 self._kill_current_process()
@@ -573,11 +640,14 @@ class InstallationWorker(threading.Thread):
         opener = urllib.request.build_opener(StrictHTTPSRedirectHandler())
         pkg_chunks = []
         pkg_total = 0
-        with opener.open(req, timeout=40) as resp:
+        download_deadline = time.monotonic() + get_app_timeout(app, default_sec=900)
+        with opener.open(req, timeout=30) as resp:
             while True:
                 if self.is_cancelled:
                     self.on_log(f"[{index}/{total}] [İPTAL] '{app_name}' indirmesi durduruldu.\n")
                     return False, "Kullanıcı tarafından iptal edildi", False, False
+                if time.monotonic() > download_deadline:
+                    raise TimeoutError("İndirme süresi sınırı aşıldı.")
                 chunk = resp.read(65536)
                 if not chunk:
                     break
@@ -629,11 +699,10 @@ class InstallationWorker(threading.Thread):
             timeout_sec = get_app_timeout(app, default_sec=300)
             self.on_log(f"[{index}/{total}] [KURULUYOR] Sessiz kurulum calistiriliyor...")
             cmd = [temp_exe, "/S"]
-            creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-            self.current_process = subprocess.Popen(cmd, creationflags=creationflags)
+            proc = self._start_process(cmd)
             try:
-                self.current_process.wait(timeout=timeout_sec)
-                ret_code = self.current_process.returncode
+                proc.wait(timeout=timeout_sec)
+                ret_code = proc.returncode
             except subprocess.TimeoutExpired:
                 self.on_log(f"[{index}/{total}] [ZAMAN AŞIMI] '{app_name}' kurulumu {timeout_sec // 60} dakika zaman aşımına uğradı.\n")
                 self._kill_current_process()
@@ -672,16 +741,14 @@ class InstallationWorker(threading.Thread):
 
         dism_bin = get_system32_path("dism.exe")
         cmd = [dism_bin, "/Online", "/Enable-Feature", f"/FeatureName:{feature_name}", "/All", "/NoRestart"]
-        creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
         try:
-            self.current_process = subprocess.Popen(
+            proc = self._start_process(
                 cmd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                creationflags=creationflags,
             )
         except Exception as e:
             return False, f"DISM başlatılamadı: {e}", False, False
@@ -699,7 +766,7 @@ class InstallationWorker(threading.Thread):
         timer.start()
 
         try:
-            for line in iter(self.current_process.stdout.readline, ""):
+            for line in iter(proc.stdout.readline, ""):
                 if self.is_cancelled or timed_out.is_set():
                     break
                 clean = line.strip()
@@ -713,9 +780,8 @@ class InstallationWorker(threading.Thread):
                 self._kill_current_process()
                 return False, "Kullanıcı tarafından iptal edildi", False, False
 
-            if self.current_process:
-                self.current_process.wait(timeout=30)
-                ret_code = self.current_process.returncode
+            proc.wait(timeout=30)
+            ret_code = proc.returncode
         except subprocess.TimeoutExpired:
             self._kill_current_process()
             return False, "DISM zaman aşımı", False, False

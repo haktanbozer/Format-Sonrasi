@@ -508,7 +508,7 @@ class TestHardwareInfo(unittest.TestCase):
 
         with patch.object(tweaks, "_load_backup", return_value=fake_malicious_backup), \
              patch.object(tweaks, "_safe_delete_reg_value", side_effect=fake_delete), \
-             patch.object(tweaks, "_save_backup") as mock_save:
+             patch.object(tweaks, "_save_backup"):
             results = tweaks.revert_all_tweaks()
             # Silme çağrısı asla yapılmamalı
             self.assertEqual(len(deleted_values), 0, "İzinsiz kayıt defteri silme çağrısı yapıldı!")
@@ -521,7 +521,7 @@ class TestHardwareInfo(unittest.TestCase):
 
     def test_safe_owners_and_secure_dir_helpers(self):
         """system_checks modülündeki SAFE_OWNERS ve ensure_secure_dir yardımcısını doğrular."""
-        from system_checks import SAFE_OWNERS, ensure_secure_dir
+        from system_checks import SAFE_OWNERS
         self.assertIn("S-1-5-32-544", SAFE_OWNERS)  # Administrators
         self.assertIn("S-1-5-18", SAFE_OWNERS)      # SYSTEM
 

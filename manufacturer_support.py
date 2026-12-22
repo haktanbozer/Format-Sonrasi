@@ -6,7 +6,7 @@ Doğrulanmış resmi destek portalları, Dell Service Tag denetimi ve güvenli U
 
 import re
 import urllib.parse
-from typing import Dict, Any, Optional, Tuple
+from typing import Dict, Any
 
 PLACEHOLDER_MFGS = {
     "system manufacturer",

@@ -8,11 +8,10 @@ Sanal makine tespiti, sahte/yer tutucu seri numarası elemesi ve veri maskeleme 
 import json
 import re
 import subprocess
-from typing import Dict, Any, List, Tuple, Optional
+from typing import Dict, Any, Tuple, Optional
 
 import os
-import sys
-from system_checks import get_system32_path
+from system_checks import get_system32_path, powershell_env
 
 # Üreticilerin seri numarası girmediğinde kullandığı bilinen yer tutucular
 PLACEHOLDER_SERIALS = {
@@ -80,6 +79,7 @@ def collect_hardware_raw(timeout_sec: int = 25) -> Dict[str, Any]:
     try:
         r = subprocess.run(
             [ps_bin, "-NoProfile", "-NonInteractive", "-Command", PS_HARDWARE_SCRIPT],
+            env=powershell_env(),
             capture_output=True,
             text=True,
             encoding="utf-8",
