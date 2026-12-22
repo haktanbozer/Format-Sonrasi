@@ -83,7 +83,9 @@ def build():
         "--noupx",          # Antivirüs yanlış alarmlarını önlemek için UPX sıkıştırmasını kapat
         "--name", "FormatSonrasiKurulum",
         "--collect-all", "customtkinter",
+        "--icon", os.path.join("assets", "app.ico"),
         "--add-data", "data;data",
+        "--add-data", "assets;assets",
         "main.py",
     ]
 

@@ -8,7 +8,7 @@ from ui import theme
 
 class NavItem(tk.Frame):
     def __init__(self, master, text, command, fonts, count=None, color=None):
-        super().__init__(master, cursor="hand2")
+        super().__init__(master, cursor="hand2", takefocus=1, highlightthickness=1)
         self.active = False
         self.hovered = False
         self.color = color
@@ -26,6 +26,8 @@ class NavItem(tk.Frame):
             w.bind("<Button-1>", lambda e: command())
         self.bind("<Enter>", lambda e: self._hover(True))
         self.bind("<Leave>", self._on_leave)
+        for key in ("<Return>", "<space>"):
+            self.bind(key, lambda e: command())
         self.refresh_theme()
 
     def _on_leave(self, event):
@@ -44,6 +46,7 @@ class NavItem(tk.Frame):
         bg = theme.pick(theme.BUTTON if self.active else theme.HOVER if self.hovered else theme.SIDEBAR)
         for w in (self, self.label, self.count):
             w.configure(bg=bg)
+        self.configure(highlightbackground=bg, highlightcolor=theme.pick(theme.TEXT))
         self.bar.configure(bg=theme.pick(theme.ACCENT) if self.active else bg)
         self.dot.configure(bg=self.color or bg)
         self.label.configure(fg=theme.pick(theme.TEXT))

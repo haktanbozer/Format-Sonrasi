@@ -33,7 +33,7 @@ ICON_SIZE = 28
 class AppItemRow(tk.Frame):
     def __init__(self, master, app_data: Dict[str, Any], on_toggle_callback: Callable[[str, bool], None], fonts, **kwargs):
         self.scale = ctk.ScalingTracker.get_widget_scaling(master)
-        super().__init__(master, height=round(50 * self.scale), cursor="hand2", **kwargs)
+        super().__init__(master, height=round(50 * self.scale), cursor="hand2", takefocus=0, highlightthickness=1, **kwargs)
         self.grid_propagate(False)
         self.grid_columnconfigure(2, weight=1)
         self.grid_rowconfigure((0, 1), weight=1)
@@ -85,7 +85,8 @@ class AppItemRow(tk.Frame):
         self.line.place(relx=0, rely=1.0, relwidth=1, anchor="sw")
 
         for w in (self, self.box, self.badge, self.title_label, self.desc_label, self.status_badge, self.size_label):
-            w.bind("<Button-1>", lambda e: self.toggle())
+            w.bind("<Button-1>", self._on_click)
+        self.bind("<space>", lambda e: self.toggle())
         self.bind("<Enter>", lambda e: self._hover(True))
         # Fare satır içindeki bir etikete geçtiğinde vurgu sönmesin
         self.bind("<Leave>", self._on_leave)
@@ -93,6 +94,10 @@ class AppItemRow(tk.Frame):
 
     def _px(self, value: int) -> int:
         return round(value * self.scale)
+
+    def _on_click(self, _event):
+        self.focus_set()
+        self.toggle()
 
     def _on_leave(self, event):
         if not (0 <= event.x < self.winfo_width() and 0 <= event.y < self.winfo_height()):
@@ -107,6 +112,7 @@ class AppItemRow(tk.Frame):
         bg = pick(theme.SELECTED if self.selected else theme.HOVER if self.hovered else theme.SURFACE)
         for w in (self, self.box, self.title_label, self.desc_label, self.status_badge, self.size_label):
             w.configure(bg=bg)
+        self.configure(highlightbackground=bg, highlightcolor=pick(theme.TEXT))
         if self.icon_image:
             self.badge.configure(bg=bg)
         self.title_label.configure(fg=pick(theme.TEXT))

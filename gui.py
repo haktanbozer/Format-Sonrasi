@@ -12,13 +12,14 @@ import threading
 import queue
 import tkinter as tk
 import webbrowser
+from typing import Optional
 from tkinter import messagebox, filedialog
 import customtkinter as ctk
 
 from apps_data import CATEGORIES, APPLICATIONS, PROFILES, CONFLICT_GROUPS
 from installer_core import request_admin_elevation, InstallationWorker, detect_installed_packages
 from tweaks import TWEAKS, TWEAK_ACTIONS, is_tweak_in_scope, restart_explorer, revert_all_tweaks
-from system_checks import detect_elevation_user_mismatch, is_admin, run_all_preflight_checks
+from system_checks import detect_elevation_user_mismatch, is_admin, run_all_preflight_checks, shell_execute_unelevated
 from session_manager import SessionManager, SESSION_DIR
 from verifier import find_icon_candidates, verify_application_installed, get_all_installed_display_names
 from hardware_info import get_system_hardware_info
@@ -27,7 +28,9 @@ from version import VERSION_DISPLAY
 from ui import theme
 from ui.app_row import ICON_SIZE, AppItemRow, format_size
 from ui.icons import load_icon_png, parse_icon_location
+from ui.keyboard import enable_keyboard
 from ui.nav_item import NavItem
+from ui.text import fold
 from app_logger import get_logger
 
 logger = get_logger('gui')
@@ -44,6 +47,12 @@ TWEAK_GROUPS = (
     ("Güç ve performans", ("disable_fast_startup", "unlock_cpu_boost", "ultimate_performance")),
     ("Geliştirme", ("enable_long_paths", "virtual_machine_platform", "install_wsl2")),
 )
+
+
+# Arama her tuşta 204 programı taradığından sadeleştirilmiş metin bir kez hazırlanır
+SEARCH_TEXT = {
+    a["id"]: "\n".join(fold(a.get(f, "")) for f in ("name", "desc", "winget_id")) for a in APPLICATIONS
+}
 
 
 def _display_order(apps):
@@ -63,6 +72,7 @@ class MainWindow(ctk.CTk):
 
         self.title("Format Sonrası Kurulum Sihirbazı")
         self.configure(fg_color=theme.BG)
+        self._set_window_icon()
         self.geometry("1160x780")
         self.minsize(980, 640)
         self._deactivate_windows_window_header_manipulation = True
@@ -74,6 +84,9 @@ class MainWindow(ctk.CTk):
         self.installed_set = set()
         self.current_category_filter = "all"
         self.worker = None
+        self._closing = False
+        self._tweaks_running = False
+        self._cursor_id = None
         self._search_timer = None
         self._theme_gen = 0
         self._tweaks_built = False
@@ -103,9 +116,53 @@ class MainWindow(ctk.CTk):
         self._build_body_layout()
         self._build_bottom_bar()
 
+        enable_keyboard(self)
+        self.bind("<Control-f>", self._focus_search)
+        self.protocol("WM_DELETE_WINDOW", self._on_close_request)
+
         # Log ve UI kuyruğu dinleyicilerini başlat (Tümüyle iş parçacığı güvenli mimari)
         self.after(100, self._poll_logs)
         self.after(30, self._poll_ui_queue)
+
+    def _set_window_icon(self):
+        if os.name != "nt":
+            return
+        base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+        try:
+            self.iconbitmap(os.path.join(base, "assets", "app.ico"))
+        except tk.TclError as e:
+            logger.debug(f"Pencere simgesi yüklenemedi: {e}")
+
+    def _on_close_request(self):
+        """Süren bir işlem varken pencerenin kapanıp kurulumu sahipsiz bırakmasını önler."""
+        if self._closing:
+            return
+        if self._tweaks_running:
+            messagebox.showinfo("İşlem sürüyor", "Windows ayarları değiştiriliyor. Pencereyi işlem bitince kapatabilirsiniz.")
+            return
+        if self.worker and self.worker.is_alive():
+            if not messagebox.askyesno(
+                "Kurulum sürüyor",
+                "Kapatırsanız süren kurulum durdurulur. Kalan programlara bir sonraki açılışta devam edebilirsiniz.\n\nYine de kapatılsın mı?",
+                icon="warning",
+                default="no",
+            ):
+                return
+        self._closing = True
+        if self.worker and self.worker.is_alive():
+            self._cancel_installation()
+            self.status_label.configure(text="Kurulum durduruluyor, pencere birazdan kapanacak...")
+            self._close_deadline = time.monotonic() + 45
+            self._wait_worker_and_close()
+        else:
+            self.destroy()
+
+    def _wait_worker_and_close(self):
+        """Alt süreç sonlanıp oturum diske yazılana kadar bekler; takılırsa süre sonunda yine de kapanır."""
+        if self.worker.is_alive() and time.monotonic() < self._close_deadline:
+            self.after(100, self._wait_worker_and_close)
+        else:
+            self.destroy()
 
     def dispatch_ui(self, fn, *args, **kwargs):
         """Worker thread'lerden UI güncellemelerini thread-safe kuyruğa ekler."""
@@ -356,6 +413,45 @@ class MainWindow(ctk.CTk):
         self._pending_apps_queue = list(enumerate(_display_order(APPLICATIONS)))
         self._batch_create_rows(batch_size=20)
 
+    def _focus_search(self, _event=None):
+        self._show_apps_view()
+        self.search_entry.focus_set()
+        return "break"
+
+    def _set_cursor(self, app_id: Optional[str]):
+        """Tab tuşu 204 satırda tek tek durmasın diye listede yalnızca bir satır odak alır."""
+        old = self.app_rows.get(self._cursor_id)
+        if old:
+            old.configure(takefocus=0)
+        self._cursor_id = app_id
+        if app_id:
+            self.app_rows[app_id].configure(takefocus=1)
+
+    def _move_cursor(self, key: str, step: Optional[int]):
+        visible = [aid for aid, row in self.app_rows.items() if row.visible]
+        if not visible:
+            return "break"
+        if key == "<Home>":
+            index = 0
+        elif key == "<End>":
+            index = len(visible) - 1
+        else:
+            current = visible.index(self._cursor_id) if self._cursor_id in visible else 0
+            index = min(max(current + step, 0), len(visible) - 1)
+        row = self.app_rows[visible[index]]
+        row.focus_set()
+        self._scroll_to_row(row)
+        return "break"
+
+    def _scroll_to_row(self, row):
+        canvas = self.apps_scroll._parent_canvas
+        total = max(1, self.apps_scroll.winfo_height())
+        top, bottom = canvas.canvasy(0), canvas.canvasy(canvas.winfo_height())
+        if row.winfo_y() < top:
+            canvas.yview_moveto(row.winfo_y() / total)
+        elif row.winfo_y() + row.winfo_height() > bottom:
+            canvas.yview_moveto((row.winfo_y() + row.winfo_height() - canvas.winfo_height()) / total)
+
     def _show_selection_menu(self):
         pick = theme.pick
         menu = tk.Menu(
@@ -394,6 +490,9 @@ class MainWindow(ctk.CTk):
             row.grid(row=idx, column=0, sticky="ew", padx=(4, 6), pady=0)
             row.visible = True
             self.app_rows[app["id"]] = row
+            row.bind("<FocusIn>", lambda e, aid=app["id"]: self._set_cursor(aid))
+            for key, step in (("<Up>", -1), ("<Down>", 1), ("<Prior>", -10), ("<Next>", 10), ("<Home>", None), ("<End>", None)):
+                row.bind(key, lambda e, k=key, s=step: self._move_cursor(k, s))
 
         if self._pending_apps_queue:
             self.after(1, lambda: self._batch_create_rows(batch_size))
@@ -755,6 +854,7 @@ class MainWindow(ctk.CTk):
         else:
             _add_kv(c4, "Depolama:", "Bilinmiyor")
 
+        enable_keyboard(self.hw_cards_frame)
         if hasattr(self, "hw_status_lbl"):
             self.hw_status_lbl.configure(text="Donanım bilgileri başarıyla güncellendi.")
 
@@ -822,11 +922,17 @@ class MainWindow(ctk.CTk):
             self.hw_status_lbl.configure(text=status_msg)
 
         if res.get("can_open") and res.get("url"):
-            try:
-                webbrowser.open(res["url"])
-            except Exception as e:
-                if hasattr(self, "hw_status_lbl"):
-                    self.hw_status_lbl.configure(text=f"Tarayıcı açılamadı: {e}")
+            threading.Thread(target=self._open_url_worker, args=(res["url"],), daemon=True).start()
+
+    def _open_url_worker(self, url: str):
+        """Yönetici yetkisi varsa tarayıcıyı Explorer üzerinden açar; tarayıcı asla yükseltilmiş çalıştırılmaz."""
+        try:
+            ok = shell_execute_unelevated(url) if self.is_admin_user else webbrowser.open(url)
+        except Exception as e:
+            logger.warning(f"Tarayıcı açılamadı: {e}")
+            ok = False
+        if not ok:
+            self.dispatch_ui(self.hw_status_lbl.configure, text=f"Tarayıcı açılamadı. Adres: {url}")
 
     def _open_windows_update(self):
         try:
@@ -948,6 +1054,7 @@ class MainWindow(ctk.CTk):
         if not getattr(self, "_tweaks_built", False):
             self._build_tweaks_view_content()
             self._tweaks_built = True
+            enable_keyboard(self.tweaks_view)
         self.tweaks_view.pack(fill="both", expand=True, padx=0, pady=0)
         self._set_active_nav(self.tweak_nav_btn)
 
@@ -957,6 +1064,7 @@ class MainWindow(ctk.CTk):
         if not getattr(self, "_hardware_built", False):
             self._build_hardware_view_content()
             self._hardware_built = True
+            enable_keyboard(self.hardware_view)
         self.hardware_view.pack(fill="both", expand=True, padx=0, pady=0)
         self._set_active_nav(self.hw_nav_btn)
 
@@ -985,10 +1093,10 @@ class MainWindow(ctk.CTk):
             btn.configure(text_color="#ffffff" if value == current else theme.TEXT)
 
     def _matches_filters(self, app) -> bool:
-        query = self.search_entry.get().strip().lower()
+        query = fold(self.search_entry.get().strip())
         if self.current_category_filter not in ("all", app["category"]):
             return False
-        if query and not any(query in app.get(f, "").lower() for f in ("name", "desc", "winget_id")):
+        if query and query not in SEARCH_TEXT[app["id"]]:
             return False
         view = self.view_filter.get()
         if view == "Seçili":
@@ -1014,6 +1122,9 @@ class MainWindow(ctk.CTk):
             elif row.visible:
                 row.grid_remove()
                 row.visible = False
+
+        if self._cursor_id is None or not self.app_rows[self._cursor_id].visible:
+            self._set_cursor(next((aid for aid, row in self.app_rows.items() if row.visible), None))
 
         if shown:
             self.empty_label.grid_forget()
@@ -1544,6 +1655,8 @@ class MainWindow(ctk.CTk):
 
     def _worker_finished(self, summary: dict):
         def _update():
+            if self._closing:
+                return
             self.progress_bar.pack_forget()
             self.install_btn.configure(state="normal")
             self.cancel_btn.pack_forget()
@@ -1646,6 +1759,7 @@ class MainWindow(ctk.CTk):
 
     def _set_tweak_buttons(self, enabled: bool):
         """İnce ayar işlemi sürerken ikinci bir işlemin aynı yedek dosyası üzerinde başlamasını önler."""
+        self._tweaks_running = not enabled
         state = "normal" if enabled else "disabled"
         self.tweak_apply_btn.configure(state=state)
         self.tweak_revert_btn.configure(state=state)

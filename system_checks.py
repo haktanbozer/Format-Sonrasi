@@ -145,6 +145,31 @@ def get_winget_path() -> str:
     return ""
 
 
+def shell_execute_unelevated(target: str, arguments: str = "") -> bool:
+    """
+    Hedefi masaüstünü çalıştıran Explorer sürecine açtırır. Böylece yönetici yetkili bu süreçten
+    başlatılan tarayıcı normal kullanıcı yetkisiyle açılır.
+    """
+    if os.name != "nt":
+        return False
+    script = (
+        "$ErrorActionPreference = 'Stop'; "
+        "$w = (New-Object -ComObject Shell.Application).Windows(); "
+        "$h = 0; "
+        "$d = $w.FindWindowSW(0, [Type]::Missing, 8, [ref]$h, 1); "  # 8: masaüstü, 1: dispatch nesnesi gerekli
+        "$d.Document.Application.ShellExecute($env:FS_TARGET, $env:FS_ARGS)"
+    )
+    try:
+        res = subprocess.run(
+            [get_system32_path("powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", script],
+            env=dict(os.environ, FS_TARGET=target, FS_ARGS=arguments),
+            capture_output=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        return res.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def is_reparse_point(path: str) -> bool:
     """Yolun reparse point (junction / sembolik bağ) olup olmadığını hedefi takip etmeden denetler."""
     try:
