@@ -71,22 +71,22 @@
     {
       "id": "basic",
       "name": "Ev ve Temel Kullanıcı",
-      "desc": "Günlük kullanım (11 Uygulama): Chrome, Firefox, WhatsApp, VLC, 7-Zip, PDF24, Everything ve temel çalışma zamanları."
+      "desc": "Günlük kullanım (12 Uygulama): Chrome, Firefox, WhatsApp, VLC, 7-Zip, PDF24, Everything ve temel çalışma zamanları."
     },
     {
       "id": "developer",
       "name": "Yazılımcı ve Geliştirici",
-      "desc": "Yazılım geliştirme (24 Uygulama): VS Code, VS Community 2026, Git, Python, uv, Node.js, Java 25, DBeaver, Postman, Ollama."
+      "desc": "Yazılım geliştirme (25 Uygulama): VS Code, VS Community 2026, Git, Python, uv, Node.js, Java 25, DBeaver, Postman, Ollama."
     },
     {
       "id": "engineering",
       "name": "Mimar ve Mühendis",
-      "desc": "CAD ve modelleme (17 Uygulama): DWG TrueView, FreeCAD, LibreCAD, KiCad, QGIS, Cura, PrusaSlicer, MeshLab, Blender."
+      "desc": "CAD ve modelleme (18 Uygulama): DWG TrueView, FreeCAD, LibreCAD, KiCad, QGIS, Cura, PrusaSlicer, MeshLab, Blender."
     },
     {
       "id": "it_admin",
       "name": "Sistem ve Ağ Yönetimi",
-      "desc": "BT ve sistem teşhis (26 Uygulama): Sysinternals, Advanced IP Scanner, Nmap, Wireshark, MobaXterm, Rufus, AnyDesk, TeamViewer."
+      "desc": "BT ve sistem teşhis (27 Uygulama): Sysinternals, Advanced IP Scanner, Nmap, Wireshark, MobaXterm, Rufus, AnyDesk, TeamViewer."
     },
     {
       "id": "design_video",
@@ -101,12 +101,12 @@
     {
       "id": "gaming",
       "name": "Oyuncu Paketi",
-      "desc": "Oyun (16 Uygulama): Steam, Epic Games, Discord, Spotify, DirectX, Vulkan, .NET 3.5, Java 8, GPU-Z."
+      "desc": "Oyun (17 Uygulama): Steam, Epic Games, Discord, Spotify, DirectX, Vulkan, .NET 3.5, Java 8, GPU-Z."
     },
     {
       "id": "office",
       "name": "Ofis ve Çalışma",
-      "desc": "Ofis ve iletişim (14 Uygulama): ONLYOFFICE, Teams, Thunderbird, Zoom, WhatsApp, Chrome, PDF24, Acrobat Reader."
+      "desc": "Ofis ve iletişim (15 Uygulama): ONLYOFFICE, Teams, Thunderbird, Zoom, WhatsApp, Chrome, PDF24, Acrobat Reader."
     }
   ],
   "applications": [
@@ -2421,13 +2421,13 @@
       ]
     },
     {
-      "id": "vcredist_aio",
-      "name": "Visual C++ Redistributable AIO (2005-2022)",
-      "desc": "Tüm Visual C++ kütüphanelerinin tek seferde kurulum paketi.",
+      "id": "vcredist_14_x64",
+      "name": "Microsoft Visual C++ 2015+ Redistributable (x64)",
+      "desc": "Microsoft'un resmi paketi. 64 bit programların çoğu için gereklidir.",
       "category": "system",
-      "winget_id": "abbodi1406.vcredist",
+      "winget_id": "Microsoft.VCRedist.2015+.x64",
       "weight": 2,
-      "size_mb": 35,
+      "size_mb": 25,
       "profiles": [
         "engineering",
         "it_admin",
@@ -2435,7 +2435,46 @@
         "developer",
         "gaming",
         "office"
-      ]
+      ],
+      "verify": {
+        "registry_names": [
+          "Microsoft Visual C++ v14 Redistributable (x64)",
+          "Microsoft Visual C++ 2015-2022 Redistributable (x64)"
+        ]
+      }
+    },
+    {
+      "id": "vcredist_14_x86",
+      "name": "Microsoft Visual C++ 2015+ Redistributable (x86)",
+      "desc": "Microsoft'un resmi paketi. 32 bit programların çoğu için gereklidir.",
+      "category": "system",
+      "winget_id": "Microsoft.VCRedist.2015+.x86",
+      "weight": 2,
+      "size_mb": 15,
+      "profiles": [
+        "engineering",
+        "it_admin",
+        "basic",
+        "developer",
+        "gaming",
+        "office"
+      ],
+      "verify": {
+        "registry_names": [
+          "Microsoft Visual C++ v14 Redistributable (x86)",
+          "Microsoft Visual C++ 2015-2022 Redistributable (x86)"
+        ]
+      }
+    },
+    {
+      "id": "vcredist_aio",
+      "name": "Visual C++ AIO (2005-2022, abbodi1406)",
+      "desc": "Eski oyun ve programlar için 2005-2013 dahil tüm sürümler tek pakette. Microsoft değil, topluluk derlemesidir.",
+      "category": "system",
+      "winget_id": "abbodi1406.vcredist",
+      "weight": 2,
+      "size_mb": 35,
+      "profiles": []
     },
     {
       "id": "dotnet_runtime_11",

@@ -14,6 +14,7 @@ import time
 import unittest
 from unittest.mock import MagicMock, patch
 
+import apps_data
 import installer_core
 import system_checks
 import tweaks
@@ -186,6 +187,13 @@ class TestVerifierRegistry(unittest.TestCase):
         self.assertFalse(self._installed("Opera"))
         self.assertTrue(self._installed("Opera GX"))
         self.assertEqual(verifier.find_icon_candidates({"name": "Notepad++"}), [r"C:\npp\notepad++.exe"])
+
+    def test_visual_cpp_architectures_are_distinguished(self):
+        base = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
+        self.reg.put("HKLM", base + r"\VC", DisplayName="Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.42.34433")
+        result = {a["id"]: verifier.verify_application_installed(a, allow_subprocess=False)[0]
+                  for a in apps_data.APPLICATIONS if a["id"].startswith("vcredist_")}
+        self.assertEqual(result, {"vcredist_14_x64": True, "vcredist_14_x86": False, "vcredist_aio": False})
 
     def test_winget_export_parsing(self):
         def run(cmd, **kw):
