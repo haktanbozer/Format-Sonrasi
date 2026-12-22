@@ -2529,14 +2529,18 @@
     {
       "id": "rustdesk",
       "name": "RustDesk",
-      "pinned_version": "1.5.1",
+      "pinned_version": "1.5.5",
       "desc": "Açık kaynak ve güvenli uzaktan masaüstü kontrol yazılımı.",
       "category": "network",
       "winget_id": "direct.rustdesk",
       "install_type": "direct_exe",
-      "download_url": "https://github.com/rustdesk/rustdesk/releases/download/1.5.1/rustdesk-1.5.1-x86_64.exe",
-      "sha256": "319206042390ebfcba934cf0baa2f612f34de463c78c843b7cb8c22097c4bf7b",
-      "publisher": "PURSLANE",
+      "download_url": "https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-x86_64.exe",
+      "github_latest": {
+        "repo": "rustdesk/rustdesk",
+        "asset": "rustdesk-{version}-x86_64.exe"
+      },
+      "sha256": "24102101febd3cecd44a31b015c36221bb21bd5369a580435252b43353888cd9",
+      "publisher": "Purslane",
       "silent_args": [
         "--silent-install"
       ],

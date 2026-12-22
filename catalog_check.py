@@ -38,6 +38,10 @@ KNOWN_VERIFY_KEYS = {"files", "registry_names", "appx_names"}
 REQUIRED_FIELDS = ("id", "name", "desc", "category", "winget_id", "weight", "size_mb", "profiles")
 WINGET_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_+\-]*(\.[A-Za-z0-9_+\-]+)+$")
 MSSTORE_ID_RE = re.compile(r"^[A-Z0-9]{12}$")
+# Kimliğinde sürüm geçen paketler kendi serilerinde güncellenir ama yeni seriye kendiliğinden geçmez.
+# Bu programlarda winget'te daha yeni bir seri çıkıp çıkmadığına da bakılır.
+TRACKED_LINES = {"python", "dwg_trueview", "windows_app_runtime", "dotnet_runtime_10", "aspnetcore_runtime_10",
+                 "jdk_temurin_21"}
 UA = {"User-Agent": "FormatSonrasi-CatalogCheck/1.0"}
 
 
@@ -118,8 +122,15 @@ def static_checks(apps: List[Dict[str, Any]]) -> List[Tuple[str, str, str]]:
         if aid in ("vs_community_2017", "vs_ent_2017", "vs_buildtools_2017"):
             out.append(("WARN", aid, "Microsoft Visual Studio 2017 desteği sona ermektedir (EOL); yeni projeler için güncel sürümler önerilir"))
 
+        latest = app.get("github_latest")
+        if latest:
+            if not app.get("publisher") or not app.get("sha256") or not app.get("pinned_version"):
+                out.append(("ERROR", aid, "github_latest için publisher, sha256 ve pinned_version zorunlu"))
+            if not re.fullmatch(r"[\w.-]+/[\w.-]+", latest.get("repo", "")) or "{version}" not in latest.get("asset", ""):
+                out.append(("ERROR", aid, "github_latest repo veya asset alanı geçersiz"))
+
         # Sabit sürüm (pinned_version) bayatlama takibi
-        if app.get("pinned_version"):
+        if app.get("pinned_version") and not latest:
             out.append(("WARN", aid, f"Sabit sürüm kilitli (v{app['pinned_version']}); upstream yeni sürüm ve hash değişiklikleri periyodik denetlenmeli"))
 
         grp = app.get("conflict_group")
@@ -244,6 +255,36 @@ def latest_github_tag(url: str) -> Optional[str]:
         return None
 
 
+def newer_lines(winget: str, winget_id: str, ahead: int = 4) -> List[str]:
+    """Kimliğin sonundaki sürüm numarası artırılınca winget'te bulunan daha yeni serileri döner."""
+    m = re.fullmatch(r"(.*?\.)(\d+)((?:\.[A-Za-z]+)?)", winget_id)
+    if not m:
+        return []
+    ids = [f"{m.group(1)}{int(m.group(2)) + i}{m.group(3)}" for i in range(1, ahead + 1)]
+    return [i for i in ids if winget_show(winget, i, "winget", retries=0)[0] == "OK"]
+
+
+def check_latest_release(app: Dict[str, Any]) -> Tuple[str, str]:
+    """Son sürümün bulunabildiğini ve hâlâ aynı yayıncı tarafından imzalandığını denetler."""
+    import tempfile
+    from installer_core import InstallationWorker, resolve_github_latest
+
+    latest = resolve_github_latest(app)
+    if not latest:
+        return "ERROR", "Son sürüm bilgisi alınamadı"
+    status, detail = check_url(latest["download_url"], latest["sha256"], skip_download=False)
+    if status != "OK" or os.name != "nt":
+        return status, detail
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "latest.exe")
+        with urllib.request.urlopen(urllib.request.Request(latest["download_url"], headers=UA), timeout=60) as r, \
+                open(path, "wb") as f:
+            shutil.copyfileobj(r, f)
+        worker = InstallationWorker([], print, print, print, print)
+        ok, info = worker._verify_authenticode(path, publisher=app["publisher"])
+    return ("OK", latest["version"]) if ok else ("FAIL", f"Son sürümün imzası beklenen yayıncıya ait değil: {info}")
+
+
 # ───────────────────────── Ana akış ─────────────────────────
 
 def catalog_hash(apps: List[Dict[str, Any]]) -> str:
@@ -290,12 +331,22 @@ def main() -> int:
                 src = app.get("source", "winget")
                 status, ver, detail = winget_show(winget, app["winget_id"], src)
                 pinned = app.get("pinned_version")
+                if app["id"] in TRACKED_LINES:
+                    known = {a["winget_id"] for a in apps}
+                    for new_id in newer_lines(winget, app["winget_id"]):
+                        if new_id not in known:
+                            infos.append(f"{app['name']}: winget'te daha yeni seri var: {new_id}")
                 if status == "OK" and pinned and ver and ver != pinned:
                     infos.append(f"{app['name']}: sabit sürüm {pinned}, kaynakta {ver}")
                 return dict(base, source=src, status=status, version=ver, detail=detail)
             if itype == "direct_exe":
                 status, detail = check_url(app["download_url"], app.get("sha256"), args.skip_download)
-                tag = latest_github_tag(app["download_url"])
+                if status == "OK" and app.get("github_latest"):
+                    status, detail = check_latest_release(app)
+                    if status == "OK":
+                        infos.append(f"{app['name']}: kurulumda kullanılacak son sürüm {detail}, imzası doğrulandı")
+                        detail = ""
+                tag = None if app.get("github_latest") else latest_github_tag(app["download_url"])
                 pinned = app.get("pinned_version")
                 if tag and pinned and tag != pinned:
                     infos.append(f"{app['name']}: sabit sürüm {pinned}, GitHub'da son sürüm {tag}")

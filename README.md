@@ -15,6 +15,7 @@ Katalog bünyesinde **204 uygulama**, **14 ana kategori**, **14 sistem optimizas
 - **Liste:** Yaygın programlar başta yer alır. Her satırda programın boyutu ve bilgisayarda kurulu olup olmadığı görünür. *Tümü / Seçili / Kurulu* süzgeci, arama kutusu ve kategorilerle liste daraltılır.
 - **Simgeler:** Kurulu programların simgesi doğrudan o bilgisayardaki program dosyasından okunur. Kurulu olmayan ya da simgesi okunamayan programlarda kategori renginde bir harf rozeti görünür. Kurulum bittikçe rozetlerin yerini gerçek simgeler alır.
 - **Seçim menüsü:** Listelenenleri seçme, kurulu olanları çıkarma, başarısız olanları yeniden seçme ve seçimi dosyaya kaydetme ya da dosyadan açma.
+- **Sürümler:** Programlar kurulum anındaki en son kararlı sürümle kurulur. Adında sürüm geçenler (ör. Visual Studio 2022, .NET 8, Java 17) kendi serilerinin en son güncellemesini alır.
 - **Klavye:** Tab ile bölümler, ok tuşlarıyla program satırları arasında gezilir; Boşluk satırı seçer, Ctrl+F aramaya gider.
 - **Tema:** Windows'un açık/koyu ayarını izler, sağ üstteki düğmeyle değiştirilebilir.
 

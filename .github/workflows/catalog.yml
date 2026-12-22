@@ -8,6 +8,7 @@ on:
     paths:
       - 'data/catalog.json'
       - 'catalog_check.py'
+      - 'installer_core.py'
       - '.github/workflows/catalog.yml'
   workflow_dispatch:
 

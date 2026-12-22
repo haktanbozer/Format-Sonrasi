@@ -8,6 +8,7 @@ Güvenli geçici dosyalar, HTTPS zorunluluğu, SHA-256 hash doğrulaması ve gir
 import ctypes
 import hashlib
 import io
+import json
 import os
 import re
 import subprocess
@@ -93,6 +94,45 @@ class StrictHTTPSRedirectHandler(urllib.request.HTTPRedirectHandler):
         if not allowed:
             raise ValueError(f"Güvenlik Engeli: İzin verilmeyen sunucuya yönlendirme engellendi: {host}")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _version_tuple(version: str) -> Tuple[int, ...]:
+    return tuple(int(n) for n in version.split("."))
+
+
+def resolve_github_latest(app: Dict[str, Any]) -> Optional[Dict[str, str]]:
+    """
+    'github_latest' tanımlı programın son kararlı sürümünü bulur: {version, download_url, sha256}.
+    Beklenmeyen bir yanıtta, özet bilgisi yoksa veya sürüm katalogdakinden eskiyse None döner;
+    çağıran katalogdaki sabit sürümü kullanır. Yayıncı imzası kurulumdan önce ayrıca denetlenir.
+    """
+    source = app.get("github_latest")
+    if not source or not app.get("publisher"):
+        return None
+    repo = source["repo"]
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/releases/latest",
+        headers={"User-Agent": "FormatSonrasi", "Accept": "application/vnd.github+json"},
+    )
+    try:
+        with urllib.request.build_opener(StrictHTTPSRedirectHandler()).open(req, timeout=15) as resp:
+            release = json.loads(resp.read(4 * 1024 * 1024))
+        version = release["tag_name"].removeprefix("v")
+        if not re.fullmatch(r"\d+(\.\d+){1,3}", version):
+            return None
+        if _version_tuple(version) < _version_tuple(app["pinned_version"]):
+            return None
+        name = source["asset"].format(version=version)
+        asset = next(a for a in release["assets"] if a["name"] == name)
+        url, digest = asset["browser_download_url"], asset.get("digest") or ""
+        if not url.startswith(f"https://github.com/{repo}/releases/download/"):
+            return None
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+            return None
+        return {"version": version, "download_url": url, "sha256": digest.split(":")[1]}
+    except Exception as e:
+        logger.info(f"Son sürüm öğrenilemedi ({repo}): {e}")
+        return None
 
 
 def _subject_common_name(subject: str) -> str:
@@ -454,6 +494,13 @@ class InstallationWorker(threading.Thread):
 
     def _install_direct_exe(self, index: int, total: int, app: Dict[str, Any]) -> Tuple[bool, str, bool, bool]:
         app_name = app["name"]
+        if app.get("github_latest"):
+            latest = resolve_github_latest(app)
+            if latest:
+                app = {**app, **latest}
+                self.on_log(f"[{index}/{total}] [BİLGİ] '{app_name}' için son sürüm: {latest['version']}")
+            else:
+                self.on_log(f"[{index}/{total}] [BİLGİ] '{app_name}' son sürümü öğrenilemedi, {app.get('pinned_version')} kurulacak.")
         download_url = app["download_url"]
         silent_args = app.get("silent_args", ["/quiet", "/norestart"])
         expected_sha256 = app.get("sha256")

@@ -5,6 +5,8 @@ Bellekte tutulan sahte kayıt defteri ve sahte alt süreçlerle ince ayar, kurul
 """
 
 import copy
+import io
+import json
 import os
 import tempfile
 import threading
@@ -234,6 +236,47 @@ class TestInstallationRun(unittest.TestCase):
         self.assertTrue(summary["cancelled"])
         session.record_app_result.assert_not_called()
         session.finish_session.assert_not_called()
+
+
+class TestLatestRelease(unittest.TestCase):
+    APP = {"name": "R", "publisher": "P", "pinned_version": "1.9.0", "download_url": "https://github.com/o/r/eski.exe",
+           "sha256": "0" * 64, "github_latest": {"repo": "o/r", "asset": "r-{version}.exe"}}
+
+    def _resolve(self, tag="1.10.0", url="https://github.com/o/r/releases/download/1.10.0/r-1.10.0.exe",
+                 digest="sha256:" + "a" * 64, app=None):
+        body = json.dumps({"tag_name": tag, "assets": [
+            {"name": "r-1.10.0.exe", "browser_download_url": url, "digest": digest}]}).encode()
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value = io.BytesIO(body)
+        with patch("urllib.request.build_opener", return_value=opener):
+            return installer_core.resolve_github_latest(app or self.APP)
+
+    def test_accepts_newer_release(self):
+        for tag in ("1.10.0", "v1.10.0"):  # 1.10 > 1.9, metin sırasıyla değil sayıyla
+            self.assertEqual(self._resolve(tag)["version"], "1.10.0")
+
+    def test_rejects_unexpected_answers(self):
+        self.assertIsNone(self._resolve(tag="1.8.0"))
+        self.assertIsNone(self._resolve(tag="nightly"))
+        self.assertIsNone(self._resolve(tag="1.11.0"))  # Beklenen adda dosya yok
+        self.assertIsNone(self._resolve(url="https://kotu.example/r-1.10.0.exe"))
+        self.assertIsNone(self._resolve(digest=None))
+        self.assertIsNone(self._resolve(app={**self.APP, "publisher": ""}))
+
+    def test_offline_falls_back_to_pinned_version(self):
+        requested = []
+
+        def open_url(req, timeout):
+            requested.append(req.full_url)
+            raise OSError("ağ yok")
+
+        worker = InstallationWorker([], lambda s: None, *[lambda *a: None] * 3)
+        with tempfile.TemporaryDirectory() as td, \
+             patch.object(worker, "_secure_download_dir", return_value=td), \
+             patch("urllib.request.build_opener", return_value=MagicMock(open=open_url)):
+            with self.assertRaises(OSError):
+                worker._install_direct_exe(1, 1, self.APP)
+        self.assertEqual(requested, ["https://api.github.com/repos/o/r/releases/latest", self.APP["download_url"]])
 
 
 class TestPreflight(unittest.TestCase):
