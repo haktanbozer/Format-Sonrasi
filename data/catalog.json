@@ -1356,6 +1356,7 @@
       "silent_args": [
         "--silent-install"
       ],
+      "finishes_in_background": true,
       "weight": 2,
       "size_mb": 22,
       "profiles": [],

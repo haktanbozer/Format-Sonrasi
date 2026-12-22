@@ -1,4 +1,4 @@
-# Format Sonrası Kurulum Sihirbazı (Universal Edition v1.0)
+# Format Sonrası Kurulum Sihirbazı
 
 [![CI & Test Suite](https://github.com/haktanbozer/Format-Sonrasi/actions/workflows/ci.yml/badge.svg)](https://github.com/haktanbozer/Format-Sonrasi/actions/workflows/ci.yml)
 [![Build & Release](https://github.com/haktanbozer/Format-Sonrasi/actions/workflows/release.yml/badge.svg)](https://github.com/haktanbozer/Format-Sonrasi/actions/workflows/release.yml)
@@ -14,7 +14,7 @@ Katalog bünyesinde **216 uygulama**, **15 ana kategori**, **14 sistem optimizas
 
 ## İndirme ve Kullanım
 
-1. [Releases](https://github.com/haktanbozer/Format-Sonrasi/releases) sayfasından `FormatSonrasiKurulum-v1.0.zip` dosyasını indirin ve tamamını bir klasöre çıkarın.
+1. [Releases](https://github.com/haktanbozer/Format-Sonrasi/releases) sayfasından `FormatSonrasiKurulum-v1.0.1.zip` dosyasını indirin ve tamamını bir klasöre çıkarın.
 2. Klasördeki `FormatSonrasiKurulum.exe` dosyasını çalıştırın ve yönetici iznini onaylayın. Python kurmanız gerekmez.
 3. Bir hazır paket seçin ya da programları tek tek işaretleyin, ardından sağ alttaki kur düğmesine basın.
 
@@ -98,7 +98,7 @@ Katalog bünyesinde **216 uygulama**, **15 ana kategori**, **14 sistem optimizas
 - **SmartScreen Uyarısı:** Açık kaynaklı ve bağımsız projeler pahalı ticari kod imzalama sertifikalarına sahip olmadığı için Windows SmartScreen ilk açılışta uyarı verebilir. GitHub Release sayfasında yayınlanan SHA-256 özetini kontrol ederek güvenle çalıştırabilirsiniz.
 - **Özet Doğrulama (PowerShell):**
   ```powershell
-  Get-FileHash .\FormatSonrasiKurulum-v1.0.zip -Algorithm SHA256
+  Get-FileHash .\FormatSonrasiKurulum-v1.0.1.zip -Algorithm SHA256
   ```
 - **Gizlilik:** Uygulama hiçbir telemetri, kullanıcı takibi veya kullanım analitiği toplamaz. Ağ bağlantıları yalnızca paket depoları (Microsoft WinGet CDN, Chocolatey, GitHub Releases ve ilgili yazılımların resmi siteleri) ile kurulur. Dell marka cihazlarda donanım bilgisi panelinde tespit edilen Servis Etiketi (Service Tag), yalnızca Dell resmi destek portalında doğrudan sürücü indirme bağlantısı sunmak amacıyla yerel olarak kullanılır ve hiçbir üçüncü taraf sunucuya aktarılmaz. Program simgeleri yalnızca yerel diskten okunur, internetten indirilmez.
 - **Yükseltilmiş Oturum ve HKCU Yönetimi:** Standart bir Windows kullanıcısı uygulamayı farklı bir yönetici hesabı kimlik bilgileriyle (Over-the-shoulder UAC) yetkilendirirse, Windows mimarisi gereği `HKCU` kayıt defteri anahtarları ve `%LOCALAPPDATA%` dizini o yönetici hesabına ait olur. Format sonrası kullanım senaryolarında ilk kullanıcı hesabı genelde zaten yöneticidir; farklı hesapla yükseltme yapıldığında uygulama kullanıcıyı başlık çubuğunda ve günlüklerde bilgilendirir.

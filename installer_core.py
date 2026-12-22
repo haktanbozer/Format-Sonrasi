@@ -25,6 +25,7 @@ from verifier import verify_application_installed, invalidate_registry_cache, in
 from session_manager import SessionManager
 from system_checks import ensure_secure_dir, get_system32_path, get_winget_path, powershell_env
 from app_logger import get_logger
+from version import __version__
 
 logger = get_logger("installer_core")
 
@@ -40,6 +41,9 @@ WINGET_REBOOT_CODES = {
     APPINSTALLER_CLI_ERROR_REBOOT_REQUIRED,
     APPINSTALLER_CLI_ERROR_REBOOT_INITIATED,
 }
+
+# Tarayıcı gibi görünen istekleri Chocolatey 403 ile reddeder; program kendini adıyla tanıtır
+USER_AGENT = f"FormatSonrasi/{__version__}"
 
 WINGET_SUCCESS_CODES = {0} | WINGET_REBOOT_CODES
 
@@ -112,7 +116,7 @@ def resolve_github_latest(app: Dict[str, Any]) -> Optional[Dict[str, str]]:
     repo = source["repo"]
     req = urllib.request.Request(
         f"https://api.github.com/repos/{repo}/releases/latest",
-        headers={"User-Agent": "FormatSonrasi", "Accept": "application/vnd.github+json"},
+        headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"},
     )
     try:
         with urllib.request.build_opener(StrictHTTPSRedirectHandler()).open(req, timeout=15) as resp:
@@ -540,7 +544,7 @@ class InstallationWorker(threading.Thread):
 
             req = urllib.request.Request(
                 download_url,
-                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+                headers={"User-Agent": USER_AGENT},
             )
             # HTTP Downgrade ve hedef alan adı kontrolü yapan özel yönlendirme yöneticisi
             opener = urllib.request.build_opener(StrictHTTPSRedirectHandler())
@@ -608,6 +612,8 @@ class InstallationWorker(threading.Thread):
 
             elapsed = round(time.time() - start_time, 1)
             if ret_code in [0, 1641, 3010]:
+                if app.get("finishes_in_background"):
+                    self._wait_until_installed(app)
                 is_reboot = (ret_code in [1641, 3010])
                 self.on_log(f"[{index}/{total}] [TAMAMLANDI] '{app_name}' başarıyla kuruldu ({elapsed} sn).\n")
                 return True, f"Kuruldu ({elapsed} sn)", is_reboot, False
@@ -627,6 +633,15 @@ class InstallationWorker(threading.Thread):
                 except Exception as e:
                     logger.debug(f'temp_exe silinemedi: {e}')
 
+    def _wait_until_installed(self, app: Dict[str, Any], timeout_sec: int = 90):
+        """Kurucusu hemen kapanıp işi arka planda bitiren programların dosyaları gelene kadar bekler."""
+        deadline = time.monotonic() + timeout_sec
+        while time.monotonic() < deadline and not self.is_cancelled:
+            invalidate_registry_cache()
+            if verify_application_installed(app, allow_subprocess=False)[0]:
+                return
+            time.sleep(1)
+
     def _install_filezilla_clean(self, index: int, total: int, app: Dict[str, Any]) -> Tuple[bool, str, bool, bool]:
         app_name = app["name"]
         self.on_log(f"[{index}/{total}] [İNDİRİLİYOR] '{app_name}' reklamsız paket indiriliyor...")
@@ -635,7 +650,7 @@ class InstallationWorker(threading.Thread):
         max_pkg_size = 60 * 1024 * 1024  # En fazla 60 MB paket boyutu
         req = urllib.request.Request(
             "https://community.chocolatey.org/api/v2/package/filezilla",
-            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+            headers={"User-Agent": USER_AGENT},
         )
         opener = urllib.request.build_opener(StrictHTTPSRedirectHandler())
         pkg_chunks = []

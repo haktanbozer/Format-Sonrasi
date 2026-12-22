@@ -298,6 +298,18 @@ class TestLatestRelease(unittest.TestCase):
         self.assertEqual(requested, ["https://api.github.com/repos/o/r/releases/latest", self.APP["download_url"]])
 
 
+class TestBackgroundInstaller(unittest.TestCase):
+    def test_waits_for_files_after_installer_exits(self):
+        worker = InstallationWorker([], lambda s: None, *[lambda *a: None] * 3)
+        with patch.object(installer_core, "verify_application_installed", side_effect=[(False, ""), (True, "")]) as verify, \
+             patch.object(installer_core.time, "sleep"):
+            worker._wait_until_installed({"name": "R"})
+        self.assertEqual(verify.call_count, 2)
+
+    def test_downloads_do_not_pose_as_browser(self):
+        self.assertTrue(installer_core.USER_AGENT.startswith("FormatSonrasi/"))
+
+
 class TestPreflight(unittest.TestCase):
     def test_disk_space_threshold(self):
         gb = 1024 ** 3

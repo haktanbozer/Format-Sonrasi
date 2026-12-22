@@ -41,28 +41,3 @@ jobs:
 
       - name: Senaryoyu Çalıştır
         run: python e2e_windows.py ${{ matrix.senaryo }} FormatSonrasiKurulum\FormatSonrasiKurulum.exe
-
-  tani:
-    runs-on: windows-latest
-    timeout-minutes: 8
-    steps:
-      - name: FileZilla kaynaklari
-        shell: pwsh
-        run: |
-          $u = 'https://community.chocolatey.org/api/v2/package/filezilla'
-          foreach ($a in 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'FormatSonrasi/1.0', 'Python-urllib/3.12') {
-            Write-Host "== $a"
-            curl.exe -sL -o NUL -A $a -w "%{http_code} %{num_redirects} %{size_download} %{url_effective}`n" $u
-          }
-          curl.exe -s -D - -o NUL -A 'FormatSonrasi/1.0' $u | Select-Object -First 25
-          Write-Host '== choco'; choco search filezilla --exact -r
-          Write-Host '== winget'; winget search filezilla --accept-source-agreements --disable-interactivity
-          Write-Host '== rustdesk'
-          curl.exe -sL -o rd.exe https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-x86_64.exe
-          $t = Get-Date; Start-Process .\rd.exe '--silent-install'
-          foreach ($i in 1..45) {
-            Start-Sleep 2
-            if (Test-Path "$env:ProgramFiles\RustDesk\rustdesk.exe") { Write-Host "dosya geldi: $(((Get-Date)-$t).TotalSeconds)"; break }
-          }
-          Start-Sleep 5
-          Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object DisplayName -like '*Rust*' | Format-List DisplayName, DisplayIcon
