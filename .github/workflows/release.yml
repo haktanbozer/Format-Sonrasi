@@ -88,5 +88,12 @@ jobs:
           Get-FileHash ./$zip -Algorithm SHA256
           \`\`\`
           EOF
-          gh release create "$TAG" --verify-tag --title "Format Sonrası Kurulum Sihirbazı $TAG" --notes-file notes.md \
-            "$zip" "$zip.sha256" SHA256SUMS.txt
+          title="Format Sonrası Kurulum Sihirbazı $TAG"
+          # Etiket GitHub sayfasından açıldıysa release zaten vardır; dosyalar ona eklenir
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$title" --notes-file notes.md
+            gh release upload "$TAG" "$zip" "$zip.sha256" SHA256SUMS.txt --clobber
+          else
+            gh release create "$TAG" --verify-tag --title "$title" --notes-file notes.md \
+              "$zip" "$zip.sha256" SHA256SUMS.txt
+          fi
