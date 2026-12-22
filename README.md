@@ -8,6 +8,18 @@ Windows kurulumu veya format sonrası ihtiyaç duyulan temel yazılımları, gel
 
 Katalog bünyesinde **216 uygulama**, **15 ana kategori**, **14 sistem optimizasyon ayarı** ve **8 hazır profil** yer almaktadır. Paketler öncelikli olarak Microsoft WinGet topluluk deposu üzerinden, istisnai durumlarda ise resmi üretici HTTPS bağlantılarıyla doğrulanarak kurulur.
 
+![Program listesi](docs/ekran.png)
+
+---
+
+## İndirme ve Kullanım
+
+1. [Releases](https://github.com/haktanbozer/Format-Sonrasi/releases) sayfasından `FormatSonrasiKurulum-v1.0.zip` dosyasını indirin ve tamamını bir klasöre çıkarın.
+2. Klasördeki `FormatSonrasiKurulum.exe` dosyasını çalıştırın ve yönetici iznini onaylayın. Python kurmanız gerekmez.
+3. Bir hazır paket seçin ya da programları tek tek işaretleyin, ardından sağ alttaki kur düğmesine basın.
+
+`FormatSonrasiKurulum.exe` yanındaki `_internal` klasörü olmadan çalışmaz; dosyayı tek başına başka yere taşımayın.
+
 ---
 
 ## Arayüz
@@ -96,7 +108,7 @@ Katalog bünyesinde **216 uygulama**, **15 ana kategori**, **14 sistem optimizas
 ## Çalıştırma Yöntemleri
 
 ### 1. Dağıtım Paketini Çalıştırma (Son Kullanıcı)
-GitHub Releases üzerinden indirilen arşivi açıp `FormatSonrasiKurulum.exe` veya `baslat.bat` dosyasını çalıştırın.
+Yukarıdaki **İndirme ve Kullanım** bölümündeki adımları izleyin.
 
 ### 2. Kaynak Koddan Çalıştırma (Geliştirici)
 Gereksinimler: Python 3.10+ ve Windows 10/11.
@@ -108,6 +120,8 @@ pip install -r requirements.txt
 # Uygulamayı başlatın
 python main.py
 ```
+
+`baslat.bat` da aynı işi yapar: yönetici izni ister, derlenmiş EXE varsa onu, yoksa Python ile kaynak kodu açar.
 
 ### 3. Testleri Çalıştırma
 ```powershell
