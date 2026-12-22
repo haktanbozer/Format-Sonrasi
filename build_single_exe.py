@@ -2,7 +2,7 @@
 """
 Format Sonrası Kurulum Sihirbazı - Bağımsız Klasör (--onedir) ve Dağıtım Paketi Derleyici
 Tek otoriter derleme betiği. --uac-admin ile açılışta doğrudan yönetici yetkisi ister.
-Dağıtım bütünlüğü için SHA256SUMS.txt ve FormatSonrasiKurulum-v1.0.zip paketlerini üretir.
+Dağıtım bütünlüğü için SHA256SUMS.txt ve FormatSonrasiKurulum-<sürüm>.zip paketlerini üretir.
 """
 
 import hashlib
