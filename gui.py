@@ -38,7 +38,7 @@ logger = get_logger('gui')
 ctk.set_appearance_mode("System")
 
 # Listenin başında gösterilecek yaygın programlar
-FEATURED_APPS = ("chrome", "7zip", "vlc", "everything", "pdf24", "crystaldiskinfo")
+FEATURED_APPS = ("chrome", "7zip", "vlc", "everything", "pdf24", "whatsapp")
 
 TWEAK_GROUPS = (
     ("Görünüm", ("classic_context_menu", "show_file_extensions", "show_hidden_files", "show_this_pc_desktop",
@@ -56,13 +56,13 @@ SEARCH_TEXT = {
 
 
 def _display_order(apps):
-    """Önce yaygın programlar, sonra temel paket, en sonda Visual Studio sürümleri."""
+    """Yaygın programlar başta, geri kalanı kenar çubuğundaki kategori sırasıyla."""
+    categories = [c["id"] for c in CATEGORIES]
+
     def key(app):
         if app["id"] in FEATURED_APPS:
-            return 0, FEATURED_APPS.index(app["id"])
-        if "basic" in app.get("profiles", []):
-            return 1, 0
-        return (3 if app["category"] == "vs_family" else 2), 0
+            return -1, FEATURED_APPS.index(app["id"])
+        return categories.index(app["category"]), 0
     return sorted(apps, key=key)
 
 

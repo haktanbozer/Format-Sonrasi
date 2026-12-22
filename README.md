@@ -6,7 +6,7 @@
 
 Windows kurulumu veya format sonrası ihtiyaç duyulan temel yazılımları, geliştirici araçlarını, mühendislik paketlerini ve sistem optimizasyonlarını pratik, güvenilir ve toplu bir şekilde kurmanızı sağlayan açık kaynaklı bir masaüstü uygulamasıdır. 
 
-Katalog bünyesinde **204 uygulama**, **14 ana kategori**, **14 sistem optimizasyon ayarı** ve **8 hazır profil** yer almaktadır. Paketler öncelikli olarak Microsoft WinGet topluluk deposu üzerinden, istisnai durumlarda ise resmi üretici HTTPS bağlantılarıyla doğrulanarak kurulur.
+Katalog bünyesinde **214 uygulama**, **15 ana kategori**, **14 sistem optimizasyon ayarı** ve **8 hazır profil** yer almaktadır. Paketler öncelikli olarak Microsoft WinGet topluluk deposu üzerinden, istisnai durumlarda ise resmi üretici HTTPS bağlantılarıyla doğrulanarak kurulur.
 
 ---
 
@@ -69,14 +69,14 @@ Katalog bünyesinde **204 uygulama**, **14 ana kategori**, **14 sistem optimizas
 
 | Profil Adı | Uygulama Sayısı | Yaklaşık Boyut | Açıklama |
 |---|---|---|---|
-| **Ev ve Temel Kullanıcı** | 10 Uygulama | ~0.3 GB | Visual C++ AIO, .NET Runtime, Chrome, 7-Zip, VLC, Everything, PDF24 |
-| **Yazılımcı ve Geliştirici** | 39 Uygulama | ~5.0 GB | VS Code, Visual Studio, Git, Python, Node.js, Docker/Ollama, DBeaver, Postman |
-| **Mimar ve Mühendis** | 17 Uygulama | ~4.1 GB | DWG TrueView, FreeCAD, LibreCAD, KiCad EDA, QGIS, Blender, Cura |
-| **Sistem ve Ağ Yönetimi** | 26 Uygulama | ~0.7 GB | Sysinternals Suite, Advanced IP Scanner, Nmap, MobaXterm, Rufus, Wireshark |
-| **Grafik ve Video Kurgu** | 15 Uygulama | ~2.1 GB | CapCut, Shotcut, Kdenlive, Krita, Inkscape, Blender, OBS Studio, HandBrake |
-| **Eğitim ve Araştırma** | 16 Uygulama | ~1.6 GB | Zotero, Obsidian, Notion, Anki, GeoGebra, MiKTeX, OnlyOffice |
-| **Oyuncu Paketi** | 18 Uygulama | ~0.8 GB | Steam, Epic Games, Discord, DirectX, .NET 3.5, 7-Zip, Spotify |
-| **Ofis ve Çalışma** | 13 Uygulama | ~1.3 GB | ONLYOFFICE, Chrome, PDF24, 7-Zip, Zoom, WhatsApp |
+| **Ev ve Temel Kullanıcı** | 11 Uygulama | ~0.5 GB | Chrome, Firefox, WhatsApp, VLC, 7-Zip, PDF24, Everything ve temel çalışma zamanları |
+| **Yazılımcı ve Geliştirici** | 24 Uygulama | ~3.9 GB | VS Code, VS Community 2026, Git, Python, uv, Node.js, Java 25, DBeaver, Postman, Ollama |
+| **Mimar ve Mühendis** | 17 Uygulama | ~4.1 GB | DWG TrueView, FreeCAD, LibreCAD, KiCad, QGIS, Cura, PrusaSlicer, MeshLab, Blender |
+| **Sistem ve Ağ Yönetimi** | 26 Uygulama | ~0.7 GB | Sysinternals, Advanced IP Scanner, Nmap, Wireshark, MobaXterm, Rufus, AnyDesk, TeamViewer |
+| **Grafik ve Video Kurgu** | 15 Uygulama | ~2.1 GB | CapCut, Shotcut, Kdenlive, Krita, Inkscape, GIMP, Blender, OBS Studio, HandBrake |
+| **Eğitim ve Araştırma** | 16 Uygulama | ~1.6 GB | Zotero, Obsidian, Notion, Anki, GeoGebra, MiKTeX, ONLYOFFICE, R, RStudio |
+| **Oyuncu Paketi** | 16 Uygulama | ~0.7 GB | Steam, Epic Games, Discord, Spotify, DirectX, Vulkan, .NET 3.5, Java 8, GPU-Z |
+| **Ofis ve Çalışma** | 14 Uygulama | ~1.3 GB | ONLYOFFICE, Teams, Thunderbird, Zoom, WhatsApp, Chrome, PDF24, Acrobat Reader |
 
 ---
 

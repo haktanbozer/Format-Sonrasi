@@ -40,8 +40,8 @@ WINGET_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_+\-]*(\.[A-Za-z0-9_+\-]+)+$")
 MSSTORE_ID_RE = re.compile(r"^[A-Z0-9]{12}$")
 # Kimliğinde sürüm geçen paketler kendi serilerinde güncellenir ama yeni seriye kendiliğinden geçmez.
 # Bu programlarda winget'te daha yeni bir seri çıkıp çıkmadığına da bakılır.
-TRACKED_LINES = {"python", "dwg_trueview", "windows_app_runtime", "dotnet_runtime_10", "aspnetcore_runtime_10",
-                 "jdk_temurin_21"}
+TRACKED_LINES = {"python", "dwg_trueview", "windows_app_runtime", "dotnet_runtime_11", "aspnetcore_runtime_10",
+                 "jdk_temurin_25", "postgresql"}
 UA = {"User-Agent": "FormatSonrasi-CatalogCheck/1.0"}
 
 

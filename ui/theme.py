@@ -27,7 +27,7 @@ CATEGORY_COLORS = {
     "engineering": "#8a6a3f",
     "it_admin": "#566270",
     "design_video": "#8c5166",
-    "academic": "#5d7446",
+    "notes": "#5d7446",
     "system": "#5b6e76",
     "browser": "#3f7480",
     "basic": "#80703c",
@@ -36,6 +36,7 @@ CATEGORY_COLORS = {
     "comm": "#40786a",
     "gaming": "#5a5f8c",
     "network": "#7b4f4f",
+    "hardware": "#6b6a55",
 }
 DEFAULT_CATEGORY_COLOR = "#666666"
 
