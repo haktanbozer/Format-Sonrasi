@@ -58,7 +58,7 @@ def _safe_session_id(value: Any) -> str:
 
 class SessionManager:
     _lock = threading.RLock()
-    _prepared_resume_exe: Optional[str] = None  # Bu süreçte güvenli dizine kopyalanan ikili
+    _prepared_resume: Optional[tuple] = None  # Bu süreçte kopyalanan ikili: (hedef, kaynak boyutu, kaynak mtime)
 
     @staticmethod
     def cleanup_stale_temp_files():
@@ -211,8 +211,10 @@ class SessionManager:
                 running_from_bin = os.path.normcase(os.path.abspath(sys.executable)) == os.path.normcase(os.path.abspath(secure_exe))
                 internal_dir = os.path.join(os.path.dirname(sys.executable), "_internal")
                 target_internal = os.path.join(secure_bin_dir, "_internal")
+                src_stat = os.stat(sys.executable)
+                source_key = (secure_exe, src_stat.st_size, src_stat.st_mtime_ns)
                 already_prepared = (
-                    SessionManager._prepared_resume_exe == secure_exe
+                    SessionManager._prepared_resume == source_key
                     and os.path.isfile(secure_exe)
                     and (not os.path.isdir(internal_dir) or os.path.isdir(target_internal))
                 )
@@ -225,7 +227,7 @@ class SessionManager:
                     if os.path.isdir(internal_dir):  # --onedir modu
                         shutil.copytree(internal_dir, target_internal)
                     shutil.copy2(sys.executable, secure_exe)
-                    SessionManager._prepared_resume_exe = secure_exe
+                    SessionManager._prepared_resume = source_key
 
                 return f'"{secure_exe}" --resume'
             except Exception as e:
