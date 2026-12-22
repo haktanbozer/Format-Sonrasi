@@ -8,6 +8,7 @@ winget export JSON ve DISM /English durum ayrıştırması yapar.
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import winreg
@@ -95,20 +96,18 @@ def get_all_winget_installed_ids(force_refresh=False) -> Set[str]:
         return _CACHED_WINGET_IDS
 
     installed: Set[str] = set()
-    temp_json = None
-    try:
-        temp_fd, temp_json = tempfile.mkstemp(prefix="wg_exp_", suffix=".json")
-        os.close(temp_fd)
-        if os.path.exists(temp_json):
-            os.remove(temp_json)
+    winget_bin = get_winget_path()
+    if not winget_bin:
+        return installed
 
-        winget_bin = get_winget_path()
-        if not winget_bin:
-            return installed
+    temp_dir = None
+    try:
+        temp_dir = tempfile.mkdtemp(prefix="wg_exp_")
+        temp_json = os.path.join(temp_dir, "export.json")
 
         creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
         cmd = [winget_bin, "export", "-o", temp_json, "--accept-source-agreements", "--include-versions"]
-        res = subprocess.run(cmd, capture_output=True, text=True, creationflags=creationflags, timeout=20)
+        subprocess.run(cmd, capture_output=True, creationflags=creationflags, timeout=20)
 
         if os.path.exists(temp_json):
             with open(temp_json, "r", encoding="utf-8", errors="replace") as f:
@@ -136,11 +135,8 @@ def get_all_winget_installed_ids(force_refresh=False) -> Set[str]:
         except Exception:
             pass
     finally:
-        if temp_json and os.path.exists(temp_json):
-            try:
-                os.remove(temp_json)
-            except Exception:
-                pass
+        if temp_dir:
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
     _CACHED_WINGET_IDS = installed
     return installed
@@ -323,7 +319,10 @@ def verify_application_installed(
     # 5. WinGet Export JSON Teyidi (Tembel yükleme; tazelemeyi yalnızca kurulum sonrası doğrulamada aç)
     if winget_id and not winget_id.startswith(("custom.", "direct.", "dism.")):
         wid_clean = winget_id.lower()
-        if winget_cache is None and allow_subprocess:
+        if winget_cache is None and allow_winget_refresh:
+            # Kurulum sonrası: hazır liste varsa kullan, yoksa tam export yerine aşağıdaki tekil sorguya geç
+            winget_cache = _CACHED_WINGET_IDS
+        elif winget_cache is None and allow_subprocess:
             winget_cache = get_all_winget_installed_ids(force_refresh=False)
         if winget_cache and wid_clean in winget_cache:
             return True, "WinGet sistem kaydı ile doğrulandı"

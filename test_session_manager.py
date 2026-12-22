@@ -4,11 +4,10 @@ Format Sonrası Kurulum Sihirbazı - Oturum Yöneticisi Birim Testleri
 Oturum yaşam döngüsü, bozuk dosya koruması ve yeniden başlatma işaretlerini test eder.
 """
 
-import json
 import os
 import tempfile
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 from session_manager import SessionManager
 
 

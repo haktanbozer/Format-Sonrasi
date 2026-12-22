@@ -14,6 +14,12 @@ import zipfile
 from version import VERSION_DISPLAY
 
 
+# CI konsolu UTF-8 olmayabilir; Türkçe çıktı derlemeyi düşürmesin
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def _sha256_of_file(path: str) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -69,7 +75,7 @@ def build():
                 pass
 
     cmd = [
-        "pyinstaller",
+        sys.executable, "-m", "PyInstaller",
         "--noconfirm",
         "--onedir",         # Hızlı bağımsız klasör dağıtımı (%TEMP% açma gecikmesi olmadan anında açılır)
         "--windowed",       # Konsol penceresini gizle

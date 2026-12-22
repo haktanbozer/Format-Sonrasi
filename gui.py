@@ -11,15 +11,13 @@ import time
 import threading
 import queue
 import webbrowser
-from typing import Optional
-import tkinter as tk
 from tkinter import messagebox, filedialog
 import customtkinter as ctk
 
 from apps_data import CATEGORIES, APPLICATIONS, PROFILES, CONFLICT_GROUPS
-from installer_core import is_admin, request_admin_elevation, InstallationWorker, detect_installed_packages
-from tweaks import TWEAKS, TWEAK_ACTIONS, restart_explorer, revert_all_tweaks
-from system_checks import run_all_preflight_checks
+from installer_core import request_admin_elevation, InstallationWorker, detect_installed_packages
+from tweaks import TWEAKS, TWEAK_ACTIONS, is_tweak_in_scope, restart_explorer, revert_all_tweaks
+from system_checks import detect_elevation_user_mismatch, is_admin, run_all_preflight_checks
 from session_manager import SessionManager, SESSION_DIR
 from verifier import verify_application_installed, get_all_installed_display_names
 from hardware_info import get_system_hardware_info
@@ -32,164 +30,6 @@ logger = get_logger('gui')
 
 ctk.set_appearance_mode("Dark")
 ctk.set_default_color_theme("blue")
-
-
-class AppItemRow(tk.Frame):
-    """
-    Yüksek performanslı, düz native Tk satırı.
-    Gereksiz ara çerçeve katmanları ve 1000+ olay bağlayıcısı kaldırılmış,
-    doğrudan grid üzerinde çalışan ultra hızlı bileşen.
-    """
-
-    def __init__(self, master, app_data, on_toggle_callback, fonts=None, **kwargs):
-        scale = getattr(ctk.ScalingTracker, "get_widget_scaling", lambda w: 1.0)(master)
-        row_height = max(46, int(round(46 * scale)))
-        super().__init__(
-            master,
-            height=row_height,
-            bg="#1f2329",
-            highlightthickness=1,
-            highlightbackground="#282d35",
-            **kwargs,
-        )
-        self.pack_propagate(False)
-        self.grid_propagate(False)
-        self.grid_columnconfigure(1, weight=1)
-
-        self.app_data = app_data
-        self.on_toggle_callback = on_toggle_callback
-        self.is_installed = False
-        self.visible = True
-        self.selected = False
-        self.theme_gen = 0
-        self.fonts = fonts or {
-            "title": ("Segoe UI", 10, "bold"),
-            "tag": ("Segoe UI", 8, "bold"),
-            "desc": ("Segoe UI", 9),
-            "status": ("Segoe UI", 9),
-        }
-
-        # Onay kutusu
-        self.box = tk.Label(
-            self,
-            text="☐",
-            font=("Segoe UI Symbol", 13),
-            cursor="hand2",
-            bg="#1f2329",
-            fg="#6b7280",
-            width=2,
-            anchor="center",
-        )
-        self.box.grid(row=0, column=0, rowspan=2, padx=(10, 4), sticky="w")
-        self.box.bind("<Button-1>", lambda e: self.toggle())
-
-        # Başlık etiketi
-        self.title_label = tk.Label(
-            self,
-            text=app_data["name"],
-            font=self.fonts["title"],
-            fg="#f3f4f6",
-            bg="#1f2329",
-            anchor="w",
-            cursor="hand2",
-        )
-        self.title_label.grid(row=0, column=1, sticky="w", pady=(2, 0))
-        self.title_label.bind("<Button-1>", lambda e: self.toggle())
-
-        # "Sistemde Mevcut" rozeti
-        self.installed_tag = tk.Label(
-            self,
-            text="",
-            font=self.fonts["tag"],
-            fg="#10b981",
-            bg="#1f2329",
-            cursor="hand2",
-        )
-        self.installed_tag.grid(row=0, column=2, padx=6, sticky="w", pady=(2, 0))
-        self.installed_tag.bind("<Button-1>", lambda e: self.toggle())
-
-        # Açıklama etiketi
-        self.desc_label = tk.Label(
-            self,
-            text=app_data["desc"],
-            font=self.fonts["desc"],
-            fg="#9ca3af",
-            bg="#1f2329",
-            anchor="w",
-            cursor="hand2",
-        )
-        self.desc_label.grid(row=1, column=1, columnspan=2, sticky="w", pady=(0, 2))
-        self.desc_label.bind("<Button-1>", lambda e: self.toggle())
-
-        # Durum rozeti
-        self.status_badge = tk.Label(
-            self,
-            text="",
-            font=self.fonts["status"],
-            fg="#6b7280",
-            bg="#1f2329",
-            width=12,
-            anchor="e",
-        )
-        self.status_badge.grid(row=0, column=3, rowspan=2, padx=12, sticky="e")
-
-        self.bind("<Button-1>", lambda e: self.toggle())
-
-    def _apply_colors(self):
-        is_dark = (ctk.get_appearance_mode() == "Dark")
-        self.refresh_theme_fast(is_dark)
-
-    def refresh_theme_fast(self, is_dark: bool, gen: Optional[int] = None):
-        if gen is not None:
-            self.theme_gen = gen
-        bg = ("#262c36" if self.selected else "#1f2329") if is_dark else ("#dbeafe" if self.selected else "#f9fafb")
-        border = ("#2563eb" if self.selected else "#282d35") if is_dark else ("#3b82f6" if self.selected else "#e5e7eb")
-        fg_title = "#ffffff" if is_dark else "#111827"
-        fg_desc = "#9ca3af" if is_dark else "#6b7280"
-        box_fg = ("#3b82f6" if self.selected else "#6b7280") if is_dark else ("#2563eb" if self.selected else "#9ca3af")
-
-        self.configure(bg=bg, highlightbackground=border)
-        self.box.configure(bg=bg, text="☑" if self.selected else "☐", fg=box_fg)
-        self.title_label.configure(bg=bg, fg=fg_title)
-        self.installed_tag.configure(bg=bg)
-        self.desc_label.configure(bg=bg, fg=fg_desc)
-        self.status_badge.configure(bg=bg)
-
-    def refresh_theme(self, gen: int):
-        is_dark = (ctk.get_appearance_mode() == "Dark")
-        self.refresh_theme_fast(is_dark, gen)
-
-    def update_theme(self, mode: str):
-        self._apply_colors()
-
-    def toggle(self):
-        self.set_selected(not self.selected)
-
-    def set_selected(self, selected: bool, notify: bool = True):
-        if selected == self.selected:
-            return
-        self.selected = selected
-        self._apply_colors()
-        if notify:
-            self.on_toggle_callback(self.app_data["id"], selected)
-
-    def mark_installed(self, installed: bool):
-        if installed == self.is_installed:
-            return
-        self.is_installed = installed
-        if installed:
-            self.installed_tag.configure(text="Sistemde Mevcut")
-        else:
-            self.installed_tag.configure(text="")
-
-    def set_status(self, status: str, color_type: str = "normal"):
-        color_map = {
-            "normal": "#6b7280",
-            "working": "#3b82f6",
-            "success": "#10b981",
-            "error": "#ef4444",
-        }
-        self.status_badge.configure(text=status, fg=color_map.get(color_type, "#6b7280"))
 
 
 class MainWindow(ctk.CTk):
@@ -228,7 +68,7 @@ class MainWindow(ctk.CTk):
             "status": ctk.CTkFont(size=11),
         }
 
-                # Açılışta önceki oturumlardan kalan artık geçici dosyaları temizle
+        # Açılışta önceki oturumlardan kalan artık geçici dosyaları temizle
         SessionManager.cleanup_stale_temp_files()
         self._build_top_bar()
         self._build_body_layout()
@@ -686,7 +526,7 @@ class MainWindow(ctk.CTk):
         btn_box = ctk.CTkFrame(scroll, fg_color="transparent")
         btn_box.pack(fill="x", padx=4, pady=16)
 
-        apply_btn = ctk.CTkButton(
+        self.tweak_apply_btn = apply_btn = ctk.CTkButton(
             btn_box,
             text="Seçili Ayarları Uygula",
             font=ctk.CTkFont(size=13, weight="bold"),
@@ -708,7 +548,7 @@ class MainWindow(ctk.CTk):
         )
         restart_exp_btn.pack(side="left", padx=8)
 
-        revert_btn = ctk.CTkButton(
+        self.tweak_revert_btn = revert_btn = ctk.CTkButton(
             btn_box,
             text="Ayarları Varsayılana Döndür (Geri Al)",
             font=ctk.CTkFont(size=12),
@@ -1255,6 +1095,14 @@ class MainWindow(ctk.CTk):
                 self.selected_apps.add(app["id"])
         self._update_selection_ui()
 
+    def _select_only(self, app_ids) -> int:
+        """Yalnızca verilen katalog uygulamalarını seçer, arayüz sayaçlarını tek seferde günceller."""
+        self.selected_apps = {aid for aid in app_ids if isinstance(aid, str) and aid in self.app_rows}
+        for aid, row in self.app_rows.items():
+            row.set_selected(aid in self.selected_apps, notify=False)
+        self._update_selection_ui()
+        return len(self.selected_apps)
+
     def clear_selection(self):
         self.selected_apps.clear()
         for row in self.app_rows.values():
@@ -1313,12 +1161,7 @@ class MainWindow(ctk.CTk):
                 valid_app_ids = {a["id"] for a in APPLICATIONS}
                 sanitized_ids = [str(aid) for aid in raw_ids if isinstance(aid, str) and aid in valid_app_ids]
 
-                self.clear_selection()
-                for aid in sanitized_ids:
-                    row = self.app_rows.get(aid)
-                    if row:
-                        row.set_selected(True)
-                self._update_selection_ui()
+                self._select_only(sanitized_ids)
                 messagebox.showinfo("Başarılı", f"{len(sanitized_ids)} program başarıyla yüklendi.")
             except Exception as e:
                 messagebox.showerror("Hata", f"Paket dosyası açılamadı veya şema geçersiz: {e}")
@@ -1487,12 +1330,7 @@ class MainWindow(ctk.CTk):
         is_cli_resume = "--resume" in sys.argv
 
         if is_cli_resume:
-            self.clear_selection()
-            for aid in all_candidate_ids:
-                row = self.app_rows.get(aid)
-                if row:
-                    row.set_selected(True)
-            self._update_selection_ui()
+            self._select_only(all_candidate_ids)
             self.status_label.configure(text=f"Oturum devam ettirildi: {len(all_candidate_ids)} program seçildi.")
             self.append_log(f"[DEVAM] Yeniden başlatma sonrası yarım kalan oturum geri yüklendi ({len(all_candidate_ids)} program).")
             # Kullanıcı onay kutusu ile otomatik başlatmayı sor
@@ -1510,12 +1348,7 @@ class MainWindow(ctk.CTk):
 
         resume = messagebox.askyesno("Yarım Kalan Kurulum Tespit Edildi", prompt_text)
         if resume:
-            self.clear_selection()
-            for aid in all_candidate_ids:
-                row = self.app_rows.get(aid)
-                if row:
-                    row.set_selected(True)
-            self._update_selection_ui()
+            self._select_only(all_candidate_ids)
             self.status_label.configure(text=f"Önceki oturumdan {len(all_candidate_ids)} program seçildi.")
         else:
             SessionManager.clear_session()
@@ -1752,6 +1585,8 @@ class MainWindow(ctk.CTk):
                         with open(latest_hist, "r", encoding="utf-8") as f:
                             data = json.load(f)
                             failed_ids = data.get("failed_app_ids", [])
+                            if not isinstance(failed_ids, list):
+                                failed_ids = []
                     except Exception:
                         pass
 
@@ -1759,14 +1594,7 @@ class MainWindow(ctk.CTk):
             messagebox.showinfo("Bilgi", "Tekrar denenecek kayıtlı başarısız uygulama bulunamadı.")
             return
 
-        self.clear_selection()
-        selected_count = 0
-        for aid in failed_ids:
-            row = self.app_rows.get(aid)
-            if row:
-                row.set_selected(True)
-                selected_count += 1
-        self._update_selection_ui()
+        selected_count = self._select_only(failed_ids)
         self.status_label.configure(text=f"Başarısız olan {selected_count} uygulama tekrar denenmek üzere seçildi.")
         self.append_log(f"[BİLGİ] {selected_count} başarısız uygulama kuyruğa alındı.")
 
@@ -1798,12 +1626,24 @@ class MainWindow(ctk.CTk):
             self.tweak_scope = "all"
             self.status_label.configure(text="İnce ayar kapsamı: Tüm Bilgisayar (Sistem Geneli)")
 
+    def _set_tweak_buttons(self, enabled: bool):
+        """İnce ayar işlemi sürerken ikinci bir işlemin aynı yedek dosyası üzerinde başlamasını önler."""
+        state = "normal" if enabled else "disabled"
+        self.tweak_apply_btn.configure(state=state)
+        self.tweak_revert_btn.configure(state=state)
+
     def _apply_tweaks(self):
         if not self.console_visible:
             self._toggle_console()
 
         scope = getattr(self, "tweak_scope", "all")
         scope_text = "Sistem Geneli (Tüm Bilgisayar)" if scope == "all" else "Sadece Mevcut Kullanıcı"
+
+        # Tk değişkenleri yalnızca ana iş parçacığında okunur
+        selected = [t_id for t_id, var in self.tweak_vars.items() if var.get()]
+        active_tweaks = [t_id for t_id in selected if is_tweak_in_scope(t_id, scope)]
+        skipped = [tw["name"] for tw in TWEAKS if tw["id"] in selected and tw["id"] not in active_tweaks]
+        self._set_tweak_buttons(False)
 
         # Arayüzün kilitlenmesini önlemek için arka plan iş parçacığında çalıştırılır
         def _worker():
@@ -1812,7 +1652,8 @@ class MainWindow(ctk.CTk):
             self.append_log(f"\n--- Windows İnce Ayarları Uygulanıyor [Kapsam: {scope_text}] ---")
 
             # İnce ayarlar öncesinde sistem geri yükleme noktası oluşturulur
-            active_tweaks = [t_id for t_id, var in self.tweak_vars.items() if var.get()]
+            for name in skipped:
+                self.append_log(f"  [ATLANDI] {name} (sistem geneli ayar, seçili kapsamın dışında)")
             if active_tweaks:
                 self.append_log("  [BİLGİ] İnce ayarlar öncesinde sistem geri yükleme noktası oluşturuluyor...")
                 try:
@@ -1826,33 +1667,35 @@ class MainWindow(ctk.CTk):
                     logger.debug(f"Geri yükleme noktası oluşturulamadı: {rp_err}")
                     self.append_log(f"  [BİLGİ] Geri yükleme noktası çağrısı atlandı: {rp_err}")
 
-            for tweak_id, var in self.tweak_vars.items():
-                if var.get():
-                    action_func = TWEAK_ACTIONS.get(tweak_id)
-                    if action_func:
-                        try:
-                            ok, msg = action_func(True, scope=scope)
-                        except Exception as e:
-                            ok, msg = False, str(e)
-                        if ok:
-                            applied += 1
-                            self.append_log(f"  [OK] {msg}")
-                        else:
-                            errors.append(msg)
-                            self.append_log(f"  [HATA] {msg}")
+            for tweak_id in active_tweaks:
+                action_func = TWEAK_ACTIONS.get(tweak_id)
+                if action_func:
+                    try:
+                        ok, msg = action_func(True, scope=scope)
+                    except Exception as e:
+                        ok, msg = False, str(e)
+                    if ok:
+                        applied += 1
+                        self.append_log(f"  [OK] {msg}")
+                    else:
+                        errors.append(msg)
+                        self.append_log(f"  [HATA] {msg}")
 
             self.append_log(f"--- Toplam {applied} ayar uygulandı ---\n")
 
+            skip_note = f"\n{len(skipped)} sistem geneli ayar kapsam dışında olduğu için atlandı." if skipped else ""
+
             def _show_result():
+                self._set_tweak_buttons(True)
                 if errors:
                     messagebox.showwarning(
                         "İnce Ayarlar",
-                        f"{applied} ayar uygulandı ({scope_text}).\nBazı ayarlar yönetici yetkisi gerektirebilir:\n" + "\n".join(errors),
+                        f"{applied} ayar uygulandı ({scope_text}).{skip_note}\nBazı ayarlar yönetici yetkisi gerektirebilir:\n" + "\n".join(errors),
                     )
                 else:
                     messagebox.showinfo(
                         "İnce Ayarlar",
-                        f"{applied} adet ayar başarıyla uygulandı ({scope_text}).\nDeğişikliklerin görünmesi için Gezgini Yeniden Başlat seçeneğini kullanabilirsiniz.",
+                        f"{applied} adet ayar başarıyla uygulandı ({scope_text}).{skip_note}\nDeğişikliklerin görünmesi için Gezgini Yeniden Başlat seçeneğini kullanabilirsiniz.",
                     )
 
             self.dispatch_ui(_show_result)
@@ -1872,9 +1715,14 @@ class MainWindow(ctk.CTk):
 
         scope = getattr(self, "tweak_scope", "all")
 
+        self._set_tweak_buttons(False)
+
         def _worker():
             self.append_log("\n--- Windows İnce Ayarları Geri Alınıyor (Orijinal Duruma Dönüş) ---")
-            results = revert_all_tweaks(scope=scope)
+            try:
+                results = revert_all_tweaks(scope=scope)
+            except Exception as e:
+                results = [("error", False, f"Geri alma hatası: {e}")]
             reverted = 0
             for tid, ok, msg in results:
                 if ok:
@@ -1886,6 +1734,7 @@ class MainWindow(ctk.CTk):
             self.append_log(f"--- Toplam {reverted} ayar geri alındı ---\n")
 
             def _show_result():
+                self._set_tweak_buttons(True)
                 messagebox.showinfo(
                     "Geri Alındı",
                     f"{reverted} adet ayar başarıyla önceki durumuna geri döndürüldü.\nDeğişikliklerin etkili olması için Gezgini Yeniden Başlat seçeneğini kullanabilirsiniz.",

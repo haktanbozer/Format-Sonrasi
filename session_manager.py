@@ -9,6 +9,7 @@ Zamanlanmış Görev (schtasks) ile otomatik devam entegrasyonu içerir.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -16,7 +17,7 @@ import tempfile
 import threading
 import time
 import winreg
-from typing import Dict, Any, Optional, List, Tuple
+from typing import Dict, Any, Optional, List
 from system_checks import ensure_secure_dir, get_system32_path
 import apps_data
 from app_logger import get_logger
@@ -45,8 +46,19 @@ SESSION_FILE = os.path.join(SESSION_DIR, "session_state.json")
 BACKUP_SESSION_FILE = os.path.join(SESSION_DIR, "session_state.json.bak")
 
 
+_SESSION_ID_RE = re.compile(r"session_[0-9]{1,20}")
+
+
+def _safe_session_id(value: Any) -> str:
+    """Oturum kimliği dosya adında kullanıldığından yalnızca beklenen biçimi kabul eder (dizin dışına yazma önleme)."""
+    if isinstance(value, str) and _SESSION_ID_RE.fullmatch(value):
+        return value
+    return f"session_{int(time.time())}"
+
+
 class SessionManager:
     _lock = threading.RLock()
+    _prepared_resume_exe: Optional[str] = None  # Bu süreçte güvenli dizine kopyalanan ikili
 
     @staticmethod
     def cleanup_stale_temp_files():
@@ -68,7 +80,10 @@ class SessionManager:
                 program_data = os.environ.get("ProgramData", r"C:\ProgramData")
                 bin_dir = os.path.join(program_data, "FormatSonrasi", "bin")
                 running_from_bin = os.path.dirname(os.path.abspath(sys.executable)).lower() == os.path.abspath(bin_dir).lower()
-                if not running_from_bin and os.path.isdir(bin_dir):
+                # Yeniden başlatma bekleyen oturumda zamanlanmış görev hâlâ bu kopyayı kullanır
+                session = SessionManager.get_current_session()
+                awaiting_reboot = bool(session and session.get("reboot_required"))
+                if not running_from_bin and not awaiting_reboot and os.path.isdir(bin_dir):
                     shutil.rmtree(bin_dir, ignore_errors=True)
             except Exception:
                 pass
@@ -191,35 +206,26 @@ class SessionManager:
                 secure_bin_dir = SessionManager._get_secure_bin_dir()
                 secure_exe = os.path.join(secure_bin_dir, "FormatSonrasiKurulum.exe")
 
-                # Tekrarlı kopyalamayı önleme: Dosya zaten mevcut, boyutu ve mtime eşleşiyorsa,
-                # ve kaynakta _internal varsa hedefte de eksiksiz mevcutsa baştan kopyalamayı atla.
-                need_copy = True
-                exe_dir = os.path.dirname(sys.executable)
-                internal_dir = os.path.join(exe_dir, "_internal")
+                # Resume sürecinin kendisi güvenli dizinden çalışıyorsa kopya zaten hazırdır.
+                # Aksi halde dizindeki hiçbir dosyaya güvenilmez: süreç başına bir kez sıfırdan kopyalanır.
+                running_from_bin = os.path.normcase(os.path.abspath(sys.executable)) == os.path.normcase(os.path.abspath(secure_exe))
+                internal_dir = os.path.join(os.path.dirname(sys.executable), "_internal")
                 target_internal = os.path.join(secure_bin_dir, "_internal")
-
-                if os.path.isfile(secure_exe):
-                    try:
-                        src_stat = os.stat(sys.executable)
-                        dst_stat = os.stat(secure_exe)
-                        same_size = (src_stat.st_size == dst_stat.st_size)
-                        same_time = abs(src_stat.st_mtime - dst_stat.st_mtime) < 2
-                        internal_ok = True
-                        if os.path.isdir(internal_dir):
-                            if not os.path.isdir(target_internal) or not os.listdir(target_internal):
-                                internal_ok = False
-                        if same_size and same_time and internal_ok:
-                            need_copy = False
-                    except Exception:
-                        need_copy = True
-
-                if need_copy:
-                    if os.path.isdir(internal_dir):
-                        # --onedir modu: _internal bağımlılık klasörünü de güvenli konuma senkronize et
-                        if os.path.exists(target_internal):
-                            shutil.rmtree(target_internal, ignore_errors=True)
+                already_prepared = (
+                    SessionManager._prepared_resume_exe == secure_exe
+                    and os.path.isfile(secure_exe)
+                    and (not os.path.isdir(internal_dir) or os.path.isdir(target_internal))
+                )
+                if not running_from_bin and not already_prepared:
+                    for entry in os.scandir(secure_bin_dir):
+                        if entry.is_dir(follow_symlinks=False):
+                            shutil.rmtree(entry.path)
+                        else:
+                            os.remove(entry.path)
+                    if os.path.isdir(internal_dir):  # --onedir modu
                         shutil.copytree(internal_dir, target_internal)
                     shutil.copy2(sys.executable, secure_exe)
+                    SessionManager._prepared_resume_exe = secure_exe
 
                 return f'"{secure_exe}" --resume'
             except Exception as e:
@@ -336,7 +342,7 @@ class SessionManager:
         try:
             history_dir = os.path.join(SESSION_DIR, "history")
             os.makedirs(history_dir, exist_ok=True)
-            sess_id = session.get("session_id", f"session_{int(time.time())}")
+            sess_id = _safe_session_id(session.get("session_id"))
             history_path = os.path.join(history_dir, f"{sess_id}.json")
             with open(history_path, "w", encoding="utf-8") as f:
                 json.dump(session, f, ensure_ascii=False, indent=2)
@@ -389,26 +395,35 @@ class SessionManager:
     def get_current_session() -> Optional[Dict[str, Any]]:
         """Mevcut oturum dosyasını okur (Bozuksa .bak yedeğinden kurtarır). Katalog dışı sahte ID'leri eler."""
         with SessionManager._lock:
-            data = SessionManager._try_read_json(SESSION_FILE)
-            if data is None and os.path.exists(BACKUP_SESSION_FILE):
-                data = SessionManager._try_read_json(BACKUP_SESSION_FILE)
-            if isinstance(data, dict):
-                # Güvenlik filtresi: Yalnızca bilinen katalog uygulama kimliklerine izin ver
-                valid_ids = {a["id"] for a in apps_data.APPLICATIONS}
-                if "pending_app_ids" in data and isinstance(data["pending_app_ids"], list):
-                    data["pending_app_ids"] = [aid for aid in data["pending_app_ids"] if isinstance(aid, str) and aid in valid_ids]
-                if "failed_app_ids" in data and isinstance(data["failed_app_ids"], list):
-                    data["failed_app_ids"] = [aid for aid in data["failed_app_ids"] if isinstance(aid, str) and aid in valid_ids]
-                cur = data.get("current_app")
-                if isinstance(cur, dict):
-                    if cur.get("id") not in valid_ids:
-                        data["current_app"] = None
-                elif isinstance(cur, str):
-                    if cur not in valid_ids:
-                        data["current_app"] = None
-                elif cur is not None:
-                    data["current_app"] = None
-            return data
+            for path in (SESSION_FILE, BACKUP_SESSION_FILE):
+                data = SessionManager._sanitize_session(SessionManager._try_read_json(path))
+                if data is not None:
+                    return data
+            return None
+
+    @staticmethod
+    def _sanitize_session(data: Any) -> Optional[Dict[str, Any]]:
+        """Kullanıcı tarafından değiştirilebilen oturum verisinin tiplerini ve kimliklerini doğrular."""
+        if not isinstance(data, dict):
+            return None
+        valid_ids = {a["id"] for a in apps_data.APPLICATIONS}
+
+        def _known(aid: Any) -> bool:
+            return isinstance(aid, str) and aid in valid_ids
+
+        data["session_id"] = _safe_session_id(data.get("session_id"))
+        for key in ("pending_app_ids", "failed_app_ids"):
+            ids = data.get(key)
+            data[key] = [aid for aid in ids if _known(aid)] if isinstance(ids, list) else []
+        completed = data.get("completed_apps")
+        data["completed_apps"] = [
+            c for c in completed if isinstance(c, dict) and _known(c.get("id"))
+        ] if isinstance(completed, list) else []
+        cur = data.get("current_app")
+        cur_id = cur.get("id") if isinstance(cur, dict) else cur
+        if not _known(cur_id):
+            data["current_app"] = None
+        return data
 
     @staticmethod
     def _try_read_json(path: str) -> Optional[Dict[str, Any]]:
@@ -447,7 +462,7 @@ class SessionManager:
             try:
                 if os.path.exists(SESSION_FILE):
                     # Bozuk dosyanın sağlam yedeği ezmesini önlemek için geçerliliği doğrula
-                    if SessionManager._try_read_json(SESSION_FILE) is not None:
+                    if isinstance(SessionManager._try_read_json(SESSION_FILE), dict):
                         try:
                             shutil.copyfile(SESSION_FILE, BACKUP_SESSION_FILE)
                         except Exception:

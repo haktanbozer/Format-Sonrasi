@@ -48,6 +48,9 @@ Katalog bünyesinde **204 uygulama**, **14 ana kategori**, **14 sistem optimizas
    - İndirmeler yalnızca yöneticilerin erişebildiği güvenli dizinde tutulur.
    - İndirme boyutu güvenlik katsayısı (`min(max(size*3, 50), 4096) MB`) ile beklenmeyen aşırı büyük veri transferleri engellenir.
    - Çalıştırma öncesi hash kontrolü ve ACL yetkilendirmesi ile dosya bütünlüğü sağlanır.
+   - `%ProgramData%\FormatSonrasi` dizininin sahibi ve tüm izinleri denetlenir; güvenilmeyen bir izin bulunursa dizin silinip sıfırdan kurulur (ince ayar yedeği korunur).
+   - Özgün değeri yedeklenemeyen hiçbir ince ayar uygulanmaz.
+   - "Sadece Mevcut Kullanıcı" kapsamında sistem geneli ayarlar atlanır.
 
 ---
 
