@@ -1,0 +1,43 @@
+name: Gerçek Kurulum Denemesi
+
+# Tek kullanımlık Windows makinesinde gerçekten program kurar, iptal eder ve ayarları geri alır
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'e2e_windows.py'
+      - '.github/workflows/e2e.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        senaryo: [install, store, cancel, tweaks, resume]
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - name: Kodu Çek
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Python Kur
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Bağımlılıkları Yükle
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Uygulamayı Derle
+        if: matrix.senaryo == 'resume'
+        run: python build_single_exe.py
+
+      - name: Senaryoyu Çalıştır
+        run: python e2e_windows.py ${{ matrix.senaryo }} FormatSonrasiKurulum\FormatSonrasiKurulum.exe
