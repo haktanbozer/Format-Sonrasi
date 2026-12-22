@@ -66,6 +66,18 @@ def get_system32_path(binary_name: str) -> str:
     return os.path.join(sys_dir, exe_name)
 
 
+def powershell_env(**extra: str) -> Dict[str, str]:
+    """
+    Windows PowerShell 5.1 için ortam değişkenleri. Modüller yalnızca System32'den yüklenir:
+    kullanıcı klasöründeki bir modül yönetici yetkisiyle çalışamaz ve uygulama PowerShell 7'den
+    başlatıldığında devralınan uyumsuz modül yolu yerleşik komutları bozamaz.
+    """
+    env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+    env["PSModulePath"] = os.path.join(get_system_directory(), "WindowsPowerShell", "v1.0", "Modules")
+    env.update(extra)
+    return env
+
+
 def _parse_appexec_link(data: bytes) -> List[str]:
     """IO_REPARSE_TAG_APPEXECLINK tamponundaki metinleri döner: [paket ailesi, AUMID, hedef exe, tür]."""
     # 8 bayt başlık (etiket, uzunluk, ayrılmış) + 4 bayt sürüm, ardından NUL ile ayrılmış UTF-16 metinler
@@ -162,7 +174,7 @@ def shell_execute_unelevated(target: str, arguments: str = "") -> bool:
     try:
         res = subprocess.run(
             [get_system32_path("powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", script],
-            env=dict(os.environ, FS_TARGET=target, FS_ARGS=arguments),
+            env=powershell_env(FS_TARGET=target, FS_ARGS=arguments),
             capture_output=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW,
         )
         return res.returncode == 0

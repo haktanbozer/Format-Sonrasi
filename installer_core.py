@@ -23,7 +23,7 @@ from typing import Callable, List, Dict, Any, Set, Tuple, Optional
 
 from verifier import verify_application_installed, invalidate_registry_cache, invalidate_all_verification_caches
 from session_manager import SessionManager
-from system_checks import ensure_secure_dir, get_system32_path, get_winget_path
+from system_checks import ensure_secure_dir, get_system32_path, get_winget_path, powershell_env
 from app_logger import get_logger
 
 logger = get_logger("installer_core")
@@ -452,7 +452,7 @@ class InstallationWorker(threading.Thread):
 
     def _verify_authenticode(self, path: str, publisher: Optional[str] = None) -> Tuple[bool, str]:
         """PowerShell Get-AuthenticodeSignature ile güvenli imza ve yayıncı kontrolü yapar."""
-        env = dict(os.environ, FS_PATH=path)
+        env = powershell_env(FS_PATH=path)
         ps = (
             "$s = Get-AuthenticodeSignature -LiteralPath $env:FS_PATH; "
             "$s.Status.ToString(); "
@@ -470,7 +470,9 @@ class InstallationWorker(threading.Thread):
                 creationflags=creationflags,
             )
             lines = [line.strip() for line in r.stdout.strip().splitlines() if line.strip()]
-            status = lines[0] if lines else "Unknown"
+            if not lines:
+                return False, f"İmza okunamadı: {r.stderr.strip()[:300] or 'PowerShell yanıt vermedi'}"
+            status = lines[0]
             subject = lines[1] if len(lines) > 1 else ""
             # Tam CN= eşleşmesi — substring kontrolü "Tim Kosse Evil Corp" gibi sahte CN'leri geçirir.
             if publisher:

@@ -72,7 +72,7 @@
     {
       "id": "developer",
       "name": "Yazılımcı ve Geliştirici",
-      "desc": "Yazılım Geliştirme (39 Uygulama): VS Code, VS Community 2026, Git, Python 3.14, Node, R, RStudio, JDK 21, Claude, Ollama, DBeaver, FileZilla."
+      "desc": "Yazılım Geliştirme (39 Uygulama): VS Code, VS Community 2026, Git, Python 3.15, Node, R, RStudio, JDK 21, Claude, Ollama, DBeaver, FileZilla."
     },
     {
       "id": "engineering",
@@ -398,10 +398,10 @@
     },
     {
       "id": "python",
-      "name": "Python 3.14 (Resmi)",
+      "name": "Python 3.15 (Resmi)",
       "desc": "Yazılım, betik ve veri analizi programlama dili çalışma ortamı.",
       "category": "developer",
-      "winget_id": "Python.Python.3.14",
+      "winget_id": "Python.Python.3.15",
       "weight": 2,
       "size_mb": 26,
       "profiles": [
@@ -412,7 +412,7 @@
           "%LocalAppData%\\Programs\\Python\\Launcher\\py.exe"
         ],
         "registry_names": [
-          "Python 3.14"
+          "Python 3.15"
         ]
       }
     },
@@ -1575,7 +1575,7 @@
       "name": "Windows App Runtime (WinUI 3)",
       "desc": "Modern Windows 10/11 WinUI 3 ve Windows App SDK uygulamaları için çalışma ortamı.",
       "category": "system",
-      "winget_id": "Microsoft.WindowsAppRuntime.1.6",
+      "winget_id": "Microsoft.WindowsAppRuntime.1.8",
       "weight": 2,
       "size_mb": 55,
       "profiles": [

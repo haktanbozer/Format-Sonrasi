@@ -16,7 +16,7 @@ import time
 import winreg
 from typing import Any, Dict, List, Tuple
 import shutil
-from system_checks import ensure_secure_dir, is_admin, get_system32_path, get_system_directory
+from system_checks import ensure_secure_dir, is_admin, get_system32_path, get_system_directory, powershell_env
 from app_logger import get_logger
 
 logger = get_logger('tweaks')
@@ -878,7 +878,7 @@ def create_system_restore_point(description: str = "FormatSonrasi_Tweaks_Backup"
         )
         ps_path = get_system32_path("powershell.exe")
         creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-        res = subprocess.run([ps_path, "-NoProfile", "-Command", ps_cmd], capture_output=True, text=True, timeout=90, creationflags=creationflags)
+        res = subprocess.run([ps_path, "-NoProfile", "-Command", ps_cmd], env=powershell_env(), capture_output=True, text=True, timeout=90, creationflags=creationflags)
         if res.returncode == 0:
             return True, "Sistem geri yükleme noktası başarıyla oluşturuldu."
         err_detail = (res.stdout or res.stderr).strip()

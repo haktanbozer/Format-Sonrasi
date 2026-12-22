@@ -238,6 +238,17 @@ class TestInstallationRun(unittest.TestCase):
         session.finish_session.assert_not_called()
 
 
+class TestAuthenticode(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "Windows gerekir")
+    def test_signature_check_survives_foreign_module_path(self):
+        """PowerShell 7'nin veya kullanıcının modül yolu imza denetimini etkilememeli."""
+        worker = InstallationWorker([], lambda s: None, *[lambda *a: None] * 3)
+        target = system_checks.get_system32_path("notepad.exe")
+        with patch.dict(os.environ, {"PSModulePath": r"C:\Program Files\PowerShell\7\Modules"}):
+            self.assertEqual(worker._verify_authenticode(target)[0], True, worker._verify_authenticode(target))
+            self.assertFalse(worker._verify_authenticode(target, publisher="Baska Yayinci")[0])
+
+
 class TestLatestRelease(unittest.TestCase):
     APP = {"name": "R", "publisher": "P", "pinned_version": "1.9.0", "download_url": "https://github.com/o/r/eski.exe",
            "sha256": "0" * 64, "github_latest": {"repo": "o/r", "asset": "r-{version}.exe"}}

@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import winreg
 from typing import Dict, Any, Tuple, List, Set, Optional
-from system_checks import get_system32_path, get_winget_path
+from system_checks import get_system32_path, get_winget_path, powershell_env
 
 # None sentinel önbellekler (Boş sonuçların her seferinde zaman aşımına girmesini önler)
 _CACHED_REGISTRY_NAMES: Optional[Set[str]] = None
@@ -181,6 +181,7 @@ def get_all_appx_packages(force_refresh=False) -> Set[str]:
         cmd = [ps_bin, "-NoProfile", "-Command", "Get-AppxPackage | Select-Object -ExpandProperty Name"]
         res = subprocess.run(
             cmd,
+            env=powershell_env(),
             capture_output=True,
             text=True,
             encoding="utf-8",
