@@ -18,6 +18,7 @@ import session_manager
 import system_checks
 import tweaks
 import verifier
+from ui.icons import encode_png, load_icon_png, parse_icon_location
 from installer_core import InstallationWorker, _subject_common_name
 from session_manager import SessionManager
 
@@ -52,6 +53,13 @@ class TestMainWindowStarts(unittest.TestCase):
                 def visible():
                     return {aid for aid, row in win.app_rows.items() if row.visible}
 
+                row = win.app_rows["git"]
+                win._set_row_icon("git", b"bozuk")
+                self.assertIsNone(row.icon_image)
+                win._set_row_icon("git", encode_png(2, 2, bytes([1, 2, 3, 255]) * 4))
+                self.assertEqual(row.icon_image.width(), 2)
+                self.assertEqual(row.icon_image.get(0, 0), (3, 2, 1))
+
                 win.view_filter.set("Seçili")
                 win._on_view_filter()
                 self.assertEqual(visible(), {"git"})
@@ -68,6 +76,31 @@ class TestMainWindowStarts(unittest.TestCase):
                 win.update()
             finally:
                 win.destroy()
+
+
+class TestInstalledIcons(unittest.TestCase):
+    def test_icon_location_parsing(self):
+        self.assertEqual(parse_icon_location('"C:\\Program Files\\A, B\\a.exe",-3'), ("C:\\Program Files\\A, B\\a.exe", -3))
+        self.assertEqual(parse_icon_location("C:\\x\\a.ico"), ("C:\\x\\a.ico", 0))
+        self.assertEqual(parse_icon_location("C:\\x\\a.exe,2"), ("C:\\x\\a.exe", 2))
+        # Ağ yolu, göreli yol ve başka dosya türleri açılmamalı
+        for bad in ("\\\\sunucu\\pay\\a.exe", "//sunucu/a.exe", "a.exe", "C:\\x\\a.txt", "", None):
+            self.assertIsNone(parse_icon_location(bad), bad)
+
+    def test_closest_registry_name_is_preferred(self):
+        icons = {"visual studio code insiders": "C:\\i.exe", "visual studio code": "C:\\c.exe", "git": "C:\\g.exe"}
+        with patch.object(verifier, "_CACHED_REGISTRY_NAMES", set(icons)), \
+             patch.object(verifier, "_CACHED_DISPLAY_ICONS", icons):
+            self.assertEqual(verifier.find_icon_candidates({"name": "Visual Studio Code"}), ["C:\\c.exe", "C:\\i.exe"])
+            self.assertEqual(verifier.find_icon_candidates({"name": "Kurulu Olmayan"}), [])
+
+    @unittest.skipUnless(os.name == "nt", "Windows gerekir")
+    def test_real_icon_is_read(self):
+        explorer = os.path.join(os.path.dirname(system_checks.get_system_directory()), "explorer.exe")
+        png = load_icon_png(explorer, 0, 28)
+        self.assertIsNotNone(png)
+        self.assertTrue(png.startswith(b"\x89PNG"))
+        self.assertIsNone(load_icon_png(explorer + ".yok", 0, 28))
 
 
 class TestSecureDirectory(unittest.TestCase):

@@ -10,6 +10,15 @@ Katalog bünyesinde **204 uygulama**, **14 ana kategori**, **14 sistem optimizas
 
 ---
 
+## Arayüz
+
+- **Liste:** Yaygın programlar başta yer alır. Her satırda programın boyutu ve bilgisayarda kurulu olup olmadığı görünür. *Tümü / Seçili / Kurulu* süzgeci, arama kutusu ve kategorilerle liste daraltılır.
+- **Simgeler:** Kurulu programların simgesi doğrudan o bilgisayardaki program dosyasından okunur. Kurulu olmayan ya da simgesi okunamayan programlarda kategori renginde bir harf rozeti görünür. Kurulum bittikçe rozetlerin yerini gerçek simgeler alır.
+- **Seçim menüsü:** Listelenenleri seçme, kurulu olanları çıkarma, başarısız olanları yeniden seçme ve seçimi dosyaya kaydetme ya da dosyadan açma.
+- **Tema:** Windows'un açık/koyu ayarını izler, sağ üstteki düğmeyle değiştirilebilir.
+
+---
+
 ## Genel Özellikler ve Mimari
 
 1. **Sistem Ön Kontrolleri (Pre-Flight Checks):**
@@ -50,7 +59,7 @@ Katalog bünyesinde **204 uygulama**, **14 ana kategori**, **14 sistem optimizas
    - Çalıştırma öncesi hash kontrolü ve ACL yetkilendirmesi ile dosya bütünlüğü sağlanır.
    - `%ProgramData%\FormatSonrasi` dizininin sahibi ve tüm izinleri denetlenir; güvenilmeyen bir izin bulunursa dizin silinip sıfırdan kurulur (ince ayar yedeği korunur).
    - Özgün değeri yedeklenemeyen hiçbir ince ayar uygulanmaz.
-   - "Sadece Mevcut Kullanıcı" kapsamında sistem geneli ayarlar atlanır.
+   - "Sadece mevcut kullanıcı" kapsamında sistem geneli ayarlar atlanır.
 
 ---
 
@@ -77,7 +86,7 @@ Katalog bünyesinde **204 uygulama**, **14 ana kategori**, **14 sistem optimizas
   ```powershell
   Get-FileHash .\FormatSonrasiKurulum-v1.0.zip -Algorithm SHA256
   ```
-- **Gizlilik:** Uygulama hiçbir telemetri, kullanıcı takibi veya kullanım analitiği toplamaz. Ağ bağlantıları yalnızca paket depoları (Microsoft WinGet CDN, Chocolatey, GitHub Releases ve ilgili yazılımların resmi siteleri) ile kurulur. Dell marka cihazlarda donanım bilgisi panelinde tespit edilen Servis Etiketi (Service Tag), yalnızca Dell resmi destek portalında doğrudan sürücü indirme bağlantısı sunmak amacıyla yerel olarak kullanılır ve hiçbir üçüncü taraf sunucuya aktarılmaz.
+- **Gizlilik:** Uygulama hiçbir telemetri, kullanıcı takibi veya kullanım analitiği toplamaz. Ağ bağlantıları yalnızca paket depoları (Microsoft WinGet CDN, Chocolatey, GitHub Releases ve ilgili yazılımların resmi siteleri) ile kurulur. Dell marka cihazlarda donanım bilgisi panelinde tespit edilen Servis Etiketi (Service Tag), yalnızca Dell resmi destek portalında doğrudan sürücü indirme bağlantısı sunmak amacıyla yerel olarak kullanılır ve hiçbir üçüncü taraf sunucuya aktarılmaz. Program simgeleri yalnızca yerel diskten okunur, internetten indirilmez.
 - **Yükseltilmiş Oturum ve HKCU Yönetimi:** Standart bir Windows kullanıcısı uygulamayı farklı bir yönetici hesabı kimlik bilgileriyle (Over-the-shoulder UAC) yetkilendirirse, Windows mimarisi gereği `HKCU` kayıt defteri anahtarları ve `%LOCALAPPDATA%` dizini o yönetici hesabına ait olur. Format sonrası kullanım senaryolarında ilk kullanıcı hesabı genelde zaten yöneticidir; farklı hesapla yükseltme yapıldığında uygulama kullanıcıyı başlık çubuğunda ve günlüklerde bilgilendirir.
 
 ---
@@ -93,7 +102,6 @@ Gereksinimler: Python 3.10+ ve Windows 10/11.
 ```powershell
 # Bağımlılıkları yükleyin
 pip install -r requirements.txt
-pip install -r requirements-dev.txt
 
 # Uygulamayı başlatın
 python main.py
@@ -101,6 +109,12 @@ python main.py
 
 ### 3. Testleri Çalıştırma
 ```powershell
+# Geliştirme araçlarını yükleyin
+pip install -r requirements-dev.txt
+
+# Tanımsız ad ve hatalı import denetimi
+python -m ruff check --select E9,F .
+
 # Birim testleri çalıştırın
 python -m unittest discover -v
 
@@ -151,3 +165,11 @@ Katkılarınızı memnuniyetle kabul ediyoruz! Projeye katkı sağlamak için a�
 4. **Anlamlı Commit Mesajları ile PR Açın:**
    - Commit mesajlarınızı Conventional Commits standardına uygun olarak yazın (`feat: ...`, `fix: ...`, `docs: ...`).
    - Bir Pull Request (PR) açarak sunduğunuz geliştirmeyi kısaca açıklayın.
+
+---
+
+## Lisans ve Marka Bildirimi
+
+Projenin kaynak kodu [MIT lisansı](LICENSE) ile sunulur. Kullanılan kütüphanelerin lisansları [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) dosyasındadır.
+
+Program adları ve logoları ilgili sahiplerinin markasıdır. Bu proje onlarla bağlantılı değildir ve onlar tarafından onaylanmamıştır. Depoda ve dağıtım paketinde hiçbir program logosu bulunmaz. Kurulan her program kendi lisans koşullarına tabidir.

@@ -20,12 +20,13 @@ from installer_core import request_admin_elevation, InstallationWorker, detect_i
 from tweaks import TWEAKS, TWEAK_ACTIONS, is_tweak_in_scope, restart_explorer, revert_all_tweaks
 from system_checks import detect_elevation_user_mismatch, is_admin, run_all_preflight_checks
 from session_manager import SessionManager, SESSION_DIR
-from verifier import verify_application_installed, get_all_installed_display_names
+from verifier import find_icon_candidates, verify_application_installed, get_all_installed_display_names
 from hardware_info import get_system_hardware_info
 from manufacturer_support import resolve_support_info
 from version import VERSION_DISPLAY
 from ui import theme
-from ui.app_row import AppItemRow, format_size
+from ui.app_row import ICON_SIZE, AppItemRow, format_size
+from ui.icons import load_icon_png, parse_icon_location
 from ui.nav_item import NavItem
 from app_logger import get_logger
 
@@ -92,6 +93,9 @@ class MainWindow(ctk.CTk):
             "desc": ctk.CTkFont(size=11),
             "status": ctk.CTkFont(size=11),
         }
+
+        # Arka plan iş parçacığı Tk'ye dokunmasın diye simge boyutu baştan hesaplanır
+        self._icon_px = round(ICON_SIZE * ctk.ScalingTracker.get_widget_scaling(self))
 
         # Açılışta önceki oturumlardan kalan artık geçici dosyaları temizle
         SessionManager.cleanup_stale_temp_files()
@@ -1152,6 +1156,26 @@ class MainWindow(ctk.CTk):
         if total > 0:
             self.status_label.configure(text=f"{total} program bu bilgisayarda zaten kurulu.")
 
+    def _load_icons(self, app_ids):
+        """Kurulu programların simgelerini diskten okur. Arka plan iş parçacığında çalışır."""
+        for app in APPLICATIONS:
+            if app["id"] not in app_ids:
+                continue
+            try:
+                for candidate in find_icon_candidates(app):
+                    location = parse_icon_location(candidate)
+                    png = load_icon_png(*location, self._icon_px) if location else None
+                    if png:
+                        self.dispatch_ui(self._set_row_icon, app["id"], png)
+                        break
+            except Exception as e:
+                logger.debug(f"Simge okunamadı ({app['id']}): {e}")
+
+    def _set_row_icon(self, app_id: str, png: bytes):
+        row = self.app_rows.get(app_id)
+        if row:
+            row.set_icon(png)
+
     def _detect_installed_background_worker(self):
         """
         Arka plan tarama motoru:
@@ -1175,6 +1199,7 @@ class MainWindow(ctk.CTk):
 
         if phase1_found:
             self.dispatch_ui(self._apply_installed_marks, phase1_found)
+            self._load_icons(phase1_found)
 
         # Aşama 2: WinGet Paket Taraması (Düşük öncelikli arka plan thread'i)
         try:
@@ -1203,6 +1228,7 @@ class MainWindow(ctk.CTk):
 
         if phase2_found:
             self.dispatch_ui(self._apply_installed_marks, phase2_found)
+            self._load_icons(phase2_found)
 
     @staticmethod
     def _theme_button_text() -> str:
@@ -1507,10 +1533,14 @@ class MainWindow(ctk.CTk):
             if row:
                 if success:
                     row.set_status("Tamamlandı", "success")
+                    row.mark_installed(True)
+                    self._all_installed_found.add(app_id)
                 else:
                     row.set_status("Hata", "error")
 
         self.dispatch_ui(_update)
+        if success:
+            self._load_icons({app_id})
 
     def _worker_finished(self, summary: dict):
         def _update():

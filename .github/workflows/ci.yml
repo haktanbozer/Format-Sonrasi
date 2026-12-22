@@ -46,10 +46,23 @@ jobs:
       - name: Derlenen Uygulama Açılıyor mu
         shell: pwsh
         run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction SilentlyContinue
           $p = Start-Process -FilePath .\FormatSonrasiKurulum\FormatSonrasiKurulum.exe -PassThru
           Start-Sleep -Seconds 20
           $p.Refresh()
           $crash = Join-Path $env:LOCALAPPDATA 'FormatSonrasi_Crash.log'
           if (Test-Path $crash) { Get-Content $crash; throw 'Uygulama açılışta çöktü' }
           if ($p.HasExited) { throw "Uygulama kapandı (kod: $($p.ExitCode))" }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, $bmp.Size)
+          $bmp.Save("$PWD\ekran.png")
           Stop-Process -Id $p.Id -Force
+
+      - name: Ekran Görüntüsünü Sakla
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ekran-goruntusu
+          path: ekran.png
+          retention-days: 7
